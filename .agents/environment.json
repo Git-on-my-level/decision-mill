@@ -1,0 +1,3 @@
+{
+  "install": "npm ci --no-audit --no-fund && npm ci --prefix tools/spec-review --no-audit --no-fund && npm link --no-audit --no-fund"
+}
