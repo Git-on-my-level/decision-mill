@@ -1,0 +1,18 @@
+{
+  "name": "decision-mill",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Put a human in the loop: one local UI for spec decisions and labeling, and one CLI for agents.",
+  "license": "MIT",
+  "bin": {
+    "decision-mill": "./bin/decision-mill"
+  },
+  "scripts": {
+    "test": "npm test --prefix tools/spec-review"
+  },
+  "dependencies": {
+    "js-yaml": "^4.1.0",
+    "marked": "^16.0.0"
+  }
+}

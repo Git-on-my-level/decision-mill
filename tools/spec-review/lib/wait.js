@@ -84,7 +84,8 @@ export function longPoll(req, res, json, { timeoutS, check, intervalMs = 500 }) 
 
 // Client side: chain long-poll requests until satisfied, a hard error, or the
 // overall deadline. `buildUrl({since, timeout, extra})` returns the next URL.
-// Resolves {code, body, message}: 0 satisfied, 2 timed out, 1 error/unreachable.
+// Resolves {code, body, message, httpStatus?}: 0 satisfied, 2 timed out, 1 error
+// (httpStatus says what the server answered; absent means it was unreachable).
 export async function waitLoop({ buildUrl, totalS, perRequestS = 300, fetchImpl = fetch, onProgress }) {
   const deadline = Date.now() + totalS * 1000;
   let since = null, extra = {}, last = null;
@@ -98,13 +99,27 @@ export async function waitLoop({ buildUrl, totalS, perRequestS = 300, fetchImpl 
     } catch (e) {
       return { code: 1, body: last, message: `server unreachable: ${e.cause?.code || e.message}` };
     }
-    if (!res.ok || !body) return { code: 1, body: last, message: `server error ${res.status}: ${(body && body.error) || res.statusText}` };
+    if (!res.ok || !body) return { code: 1, httpStatus: res.status, body: last, message: `server error ${res.status}: ${(body && body.error) || res.statusText}` };
     last = body;
     if (body.status === "satisfied") return { code: 0, body };
-    if (body.status !== "timeout") return { code: 1, body, message: `unexpected response status '${body.status}'` };
+    if (body.status !== "timeout") return { code: 1, httpStatus: res.status, body, message: `unexpected response status '${body.status}'` };
     since = body.etag || since;
     extra = body.baseline || extra;
     if (onProgress) onProgress(body);
     if (Date.now() >= deadline) return { code: 2, body, message: "timed out" };
+  }
+}
+
+// The same wait without a server: re-read the files until `check()` returns
+// {done, body} or {error, body}. Resolves like waitLoop.
+export async function watchLoop({ check, totalS, intervalMs = 2000 }) {
+  const deadline = Date.now() + totalS * 1000;
+  for (;;) {
+    let r;
+    try { r = check(); } catch (e) { return { code: 1, message: e.message }; }
+    if (r.error) return { code: 1, body: r.body, message: r.error };
+    if (r.done) return { code: 0, body: { status: "satisfied", ...r.body } };
+    if (Date.now() >= deadline) return { code: 2, body: { status: "timeout", ...r.body } };
+    await new Promise((ok) => setTimeout(ok, Math.min(intervalMs, Math.max(0, deadline - Date.now()))));
   }
 }

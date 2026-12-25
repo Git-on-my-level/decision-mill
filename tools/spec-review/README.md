@@ -173,6 +173,9 @@ scores. Results and `stats` export `build/truth.json`; see
 
 ### Labels CLI
 
+`decision-mill labels <subcommand>` runs the same commands with JSON output
+([README](../../README.md#the-command-line)). This script keeps its text output:
+
 ```sh
 node labels.js tasks                          # tasks under LABELS_ROOT
 node labels.js stats <task-dir|id> [--reviewer R] [--fill] [--json]
@@ -189,6 +192,9 @@ node labels.js comments <task> [--json]       # line comments by model (letters 
 Reads the files directly; prints the same numbers as Results (`lib/results.js`).
 
 ## Validate
+
+`decision-mill validate <file>` checks one spec, directory or task. The script checks
+everything configured:
 
 ```sh
 node validate.js              # format lint for all specs; also `npm run validate`
@@ -213,8 +219,10 @@ npm test          # node --test: label store, rounds, waves, results math, task 
 ## Waiting for the human
 
 Agents never need to poll. Two long-poll endpoints hold the request until a condition
-holds (or `timeout` seconds pass, default 60, max 900), and two CLIs chain them into a
-waiter that exits **0** satisfied, **2** timed out, **1** on error or unreachable:
+holds (or `timeout` seconds pass, default 60, max 900). `decision-mill wait <file|url>`
+chains them, or watches the files when given a path, and exits **0** satisfied, **8**
+timed out. The older scripts exit **0** satisfied, **2** timed out, **1** on error or
+unreachable:
 
 ```sh
 node wait.js --url http://127.0.0.1:4601 --until all-decided [--spec SLUG] [--set ID] [--timeout 3h]
@@ -275,4 +283,6 @@ at worst tear the final line (which readers skip).
 | `public/common.js`, `shell.js`, `spec.js`, `label.js` | the UI: helpers, shell/router, the two modes |
 | `lib/specset.js` | `decision-mill.yaml`: decisions, instructions, locator roots |
 | `lib/wait.js` | long-poll loop and the client wait loop |
+| `cli.js`, `lib/commands.js` | the `decision-mill` CLI: arguments, help and output; what each command does |
+| `lib/validate-run.js`, `lib/labels-run.js`, `lib/spec-state.js` | linter, label-task commands and spec tallies, shared by the CLI, the older scripts and the server |
 | `validate.js`, `labels.js`, `wait.js`, `harvest.js` | linter, labels CLI, spec-mode waiter, and the tool-result harvester for agent-fetched content |

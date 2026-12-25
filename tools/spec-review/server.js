@@ -9,19 +9,24 @@
 
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import url from "node:url";
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { parseSpec, updateItem, validateSpecText, isValidDecision, canonicalDecision, LINES_RE, dumpMeta, NEW_ID_RE, crossFileWarnings } from "./lib/parser.js";
-import { SPECS_DIRS, LABELS_ROOTS, REPO_ROOT, PORT, HOST, EXCLUDED, LOCATOR_PREFIX, LOCATOR_SCHEME, LOCATOR_ROOTS, PROJECT_NAME, REVIEWER, REVIEWER_EXPLICIT, HUB, ROOT_WORKSPACES, HUB_WORKSPACES } from "./lib/config.js";
+import { SPECS_DIRS, LABELS_ROOTS, REPO_ROOT, PORT, HOST, LOCATOR_PREFIX, LOCATOR_SCHEME, LOCATOR_ROOTS, PROJECT_NAME, REVIEWER, REVIEWER_EXPLICIT, HUB, ROOT_WORKSPACES, HUB_WORKSPACES } from "./lib/config.js";
 import { rootWorkspace, loadWorkspaceFile } from "./lib/lifecycle.js";
 import { handleLabelApi, searchTasks, taskSummaries } from "./lib/label-api.js";
 import { discoverTasks } from "./lib/task.js";
 import { loadSpecSetConfig, rootsForSet, publicSetConfig, declaredIds, splitLocator, SET_CONFIG_FILE } from "./lib/specset.js";
-import { parseUntil, requestTimeout, longPoll, etagOf } from "./lib/wait.js";
+import { parseUntil, requestTimeout, longPoll } from "./lib/wait.js";
+import { specFiles as listSpecs, specSummary as summarizeSpec, scopeState, specCondition } from "./lib/spec-state.js";
 import { effectiveOptions, resolveWrite, optionFor } from "./lib/options.js";
 
 const HERE = path.dirname(url.fileURLToPath(import.meta.url));
+// Resolved, not assumed under HERE: a root-level install hoists it.
+const MARKED_JS = path.join(path.dirname(createRequire(import.meta.url).resolve("marked")), "marked.umd.js");
 
 const LANG_BY_EXT = {
   ".dart": "dart", ".swift": "swift", ".ts": "typescript", ".tsx": "typescript",
@@ -107,36 +112,8 @@ function setWarnings(set) {
   return crossFileWarnings(specFiles(set).map((f) => ({ slug: f.replace(/\.md$/, ""), items: parseSpec(fs.readFileSync(path.join(set.dir, f), "utf8")).items })));
 }
 
-function specFiles(set) {
-  return fs.readdirSync(set.dir)
-    .filter((f) => f.endsWith(".md") && !EXCLUDED.has(f))
-    .sort();
-}
-
-function specSummary(set, file) {
-  const slug = file.replace(/\.md$/, "");
-  const text = fs.readFileSync(path.join(set.dir, file), "utf8");
-  const { frontmatter, items, errors } = parseSpec(text);
-  // `decidable` excludes kind: general — GEN items have no decide affordance, so
-  // counting them in the denominator made 100% unreachable on every spec. The
-  // status tallies are decidable-scoped too: counting a GEN item's status in the
-  // numerator against a denominator that excluded it could read 4/3 decided.
-  const counts = { total: 0, decidable: 0, open: 0, decided: 0, needsMetrics: 0, team: 0, deferred: 0 };
-  const byKind = {};
-  for (const it of items) {
-    counts.total++;
-    byKind[it.kind || "?"] = (byKind[it.kind || "?"] || 0) + 1;
-    if (it.kind === "general") continue;
-    counts.decidable++;
-    const st = it.meta.status || "open";
-    if (st === "decided") counts.decided++;
-    else if (st === "needs-metrics") counts.needsMetrics++;
-    else if (st === "team") counts.team++;
-    else if (it.meta.decision === "defer") counts.deferred++;
-    else counts.open++;
-  }
-  return { slug, file, title: frontmatter?.title || slug, status: frontmatter?.status, baseline: frontmatter?.baseline, counts, byKind, parseErrors: errors };
-}
+const specFiles = (set) => listSpecs(set.dir);
+const specSummary = (set, file) => summarizeSpec(set.dir, file);
 
 // `<scheme>:<path>` -> a file under that scheme's root (several roots may be
 // declared: LOCATOR_ROOTS, and a set's decision-mill.yaml locator_roots).
@@ -173,25 +150,6 @@ function suggestLocators(scheme, root, rel) {
   const base = rel.split("/").filter(Boolean).pop();
   if (!base) return [];
   return paths.filter((p) => p.endsWith("/" + base)).slice(0, 8).map((p) => `${scheme}:${p}`);
-}
-
-// What /api/specs/wait watches: one spec, or every spec in the set. The etag is a
-// content hash, recomputed only when a file's stat changes.
-const scopeCache = new Map();
-function scopeState(set, slug) {
-  const files = slug ? specFiles(set).filter((f) => f === `${slug}.md`) : specFiles(set);
-  if (slug && !files.length) throw new HttpError(404, `unknown spec '${slug}'`);
-  const key = files.map((f) => { const st = fs.statSync(path.join(set.dir, f)); return `${f}:${st.mtimeMs}:${st.size}`; }).join("|");
-  const ck = `${set.dir}|${slug || ""}`;
-  const hit = scopeCache.get(ck);
-  if (hit && hit.key === key) return hit.value;
-  const specs = files.map((f) => specSummary(set, f));
-  const counts = { decidable: 0, decided: 0, open: 0, deferred: 0, team: 0, needsMetrics: 0 };
-  for (const sp of specs) for (const k of Object.keys(counts)) counts[k] += sp.counts[k] || 0;
-  const etag = etagOf(files.map((f) => `${f}\0${fs.readFileSync(path.join(set.dir, f), "utf8")}`).join("\0"));
-  const value = { etag, counts, specs: specs.map((sp) => ({ slug: sp.slug, title: sp.title, counts: sp.counts })) };
-  scopeCache.set(ck, { key, value });
-  return value;
 }
 
 // "12", "12-40", or "364,388-468" -> list of [from, to] clamped to the file.
@@ -317,15 +275,11 @@ const server = http.createServer(async (req, res) => {
       if (cond.error) throw new HttpError(400, cond.error);
       const timeoutS = requestTimeout(u.searchParams.get("timeout"));
       if (timeoutS == null) throw new HttpError(400, "timeout must be seconds (or 90s, 5m)");
-      let since = u.searchParams.get("since") || null;
+      const base = { since: u.searchParams.get("since") || null };
       return longPoll(req, res, json, { timeoutS, check: () => {
-        const st = scopeState(set, slug);
-        if (cond.kind === "change" && !since) since = st.etag; // baseline: now
-        const done = cond.kind === "all-decided" ? st.counts.decided === st.counts.decidable
-          : cond.kind === "no-open" ? st.counts.open === 0
-          : cond.kind === "decided>=" ? st.counts.decided >= cond.n
-          : st.etag !== since;
-        return { done, body: { until: u.searchParams.get("until") || "all-decided", set: set.id, spec: slug, etag: st.etag, since, counts: st.counts, specs: st.specs } };
+        const st = scopeState(set.dir, slug);
+        const { done } = specCondition(st, cond, base);
+        return { done, body: { until: u.searchParams.get("until") || "all-decided", set: set.id, spec: slug, etag: st.etag, since: base.since, counts: st.counts, specs: st.specs } };
       } });
     }
 
@@ -365,6 +319,8 @@ const server = http.createServer(async (req, res) => {
         projectName: PROJECT_NAME, reviewer: reviewerFor(req),
         repoRootPresent: fs.existsSync(REPO_ROOT),
         specSets: availableSets().map((s) => ({ id: s.id, name: s.name })),
+        // Who answers on this port and what it serves (decision-mill serve / stop).
+        instance: { app: "decision-mill", pid: process.pid, host: os.hostname(), roots: [...SPECS_DIRS, ...LABELS_ROOTS] },
       });
     }
 
@@ -579,7 +535,7 @@ const server = http.createServer(async (req, res) => {
 
     if (p === "/favicon.ico") { res.writeHead(204); res.end(); return; }
     if (p === "/vendor/marked.js") {
-      return serveStatic(res, path.join(HERE, "node_modules/marked/lib/marked.umd.js"));
+      return serveStatic(res, MARKED_JS);
     }
     if (p === "/" || p === "/index.html") return serveStatic(res, path.join(HERE, "public/index.html"));
     if (/^\/[a-z0-9_-]+\.(html|js|css|svg)$/.test(p)) return serveStatic(res, path.join(HERE, "public", path.basename(p)));

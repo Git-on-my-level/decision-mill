@@ -598,7 +598,8 @@ the agent's replies and context, and make the task rebuildable:
 
 ## Reading labels back
 
-Without the server (`tools/spec-review/labels.js`):
+Without the server: `decision-mill results <task>` for labels and agreement as JSON,
+`decision-mill labels --help` for the rest, or `tools/spec-review/labels.js`:
 
 ```sh
 node labels.js tasks                                   # every task under LABELS_ROOT
