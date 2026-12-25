@@ -88,7 +88,8 @@ export function longPoll(req, res, json, { timeoutS, check, intervalMs = 500 }) 
 // (httpStatus says what the server answered; absent means it was unreachable).
 // Every request is aborted at the deadline, so a server that hangs cannot hold the
 // caller longer; `body` is then the last answer, if any. The server is asked to
-// answer slightly before that, so a normal timeout still carries its progress.
+// answer slightly before that, so a normal timeout still carries its progress; the
+// time left goes to ever shorter requests, so a late answer still counts.
 // totalS 0 means one check, which gets a second to answer.
 export async function waitLoop({ buildUrl, totalS, perRequestS = 300, fetchImpl = fetch, onProgress }) {
   const deadline = Date.now() + totalS * 1000;
@@ -115,7 +116,7 @@ export async function waitLoop({ buildUrl, totalS, perRequestS = 300, fetchImpl 
     since = body.etag || since;
     extra = body.baseline || extra;
     if (onProgress) onProgress(body);
-    if (Date.now() >= deadline - margin * 1000 - 1) return { code: 2, body, message: "timed out" };
+    if (Date.now() >= deadline) return { code: 2, body, message: "timed out" };
   }
 }
 
