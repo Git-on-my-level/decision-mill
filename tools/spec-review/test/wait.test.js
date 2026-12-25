@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import * as yaml from "js-yaml";
@@ -63,6 +64,35 @@ test("waitLoop chains requests with the last etag and maps outcomes to exit code
   assert.equal(down.code, 1);
   const to = await waitLoop({ totalS: 0, fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ status: "timeout" }) }), buildUrl: () => "x" });
   assert.equal(to.code, 2);
+});
+
+test("waitLoop ends at its deadline when the server hangs, before or after the headers", async (t) => {
+  const progress = { status: "timeout", etag: "a" };
+  let hits = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/silent") return;
+    if (req.url === "/stalled") { res.writeHead(200, { "content-type": "application/json" }); res.write("{"); return; }
+    if (hits++ === 0) res.end(JSON.stringify(progress)); // "/later": answers once, then hangs
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await Promise.all([["/silent", null], ["/stalled", null], ["/later", progress]].map(async ([p, body]) => {
+    const started = Date.now();
+    const r = await waitLoop({ totalS: 0.6, buildUrl: () => `http://127.0.0.1:${server.address().port}${p}` });
+    const took = Date.now() - started;
+    assert.deepEqual([r.code, r.body], [2, body], p);
+    assert.ok(took >= 550 && took < 2000, `${p} took ${took} ms`);
+  }));
+});
+
+test("waitLoop asks the server to answer before the deadline, for any length of wait", async () => {
+  const seen = [];
+  const fetchImpl = async (u, { signal }) => { seen.push(Number(u)); assert.equal(signal.aborted, false); return { ok: true, status: 200, json: async () => ({ status: "satisfied" }) }; };
+  for (const totalS of [0, 0.5, 10, 90 * 86400]) assert.equal((await waitLoop({ totalS, fetchImpl, buildUrl: ({ timeout }) => String(timeout) })).code, 0);
+  assert.equal(seen[0], 0);
+  assert.ok(seen[1] > 0.3 && seen[1] < 0.5, `${seen[1]}`);
+  assert.ok(seen[2] > 9 && seen[2] <= 9.5, `${seen[2]}`);
+  assert.equal(seen[3], 300);
 });
 
 const root = copyExamples();

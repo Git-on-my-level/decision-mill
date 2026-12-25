@@ -319,8 +319,9 @@ const server = http.createServer(async (req, res) => {
         projectName: PROJECT_NAME, reviewer: reviewerFor(req),
         repoRootPresent: fs.existsSync(REPO_ROOT),
         specSets: availableSets().map((s) => ({ id: s.id, name: s.name })),
-        // Who answers on this port and what it serves (decision-mill serve / stop).
-        instance: { app: "decision-mill", pid: process.pid, host: os.hostname(), roots: [...SPECS_DIRS, ...LABELS_ROOTS] },
+        // Who answers on this port, what it serves and who answers are recorded as
+        // (null: decided per request). Read by decision-mill serve / stop.
+        instance: { app: "decision-mill", pid: process.pid, host: os.hostname(), roots: [...SPECS_DIRS, ...LABELS_ROOTS], reviewer: REVIEWER_EXPLICIT ? REVIEWER : null },
       });
     }
 

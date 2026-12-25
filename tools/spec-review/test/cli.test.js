@@ -227,7 +227,7 @@ test("serve, wait on its url, stop", async () => {
   const s = await ok("serve", SPEC, "--port", String(port), "--reviewer", "rev");
   assert.match(s.url, new RegExp(`^http://127\\.0\\.0\\.1:${port}/#/spec/[^/]+/todo-lists$`));
   assert.equal((await fetch(`http://127.0.0.1:${port}/vendor/marked.js`)).status, 200);
-  const again = await ok("serve", SPEC, "--port", String(port));
+  const again = await ok("serve", SPEC, "--port", String(port), "--reviewer", "rev");
   assert.deepEqual([again.already_running, again.pid], [true, s.pid]);
   const taken = await fails(4, "conflict", "serve", TASK, "--port", String(port));
   assert.match(taken.next, /^decision-mill serve .*--port \d+$/);
@@ -241,6 +241,36 @@ test("serve, wait on its url, stop", async () => {
   assert.deepEqual(await ok("stop", "--port", String(port)), { stopped: true, port, pid: s.pid });
   await fails(3, "not_found", "stop", "--port", String(port));
   assert.equal((await fails(6, "unavailable", "wait", s.url, "--timeout", "1s")).retryable, true);
+});
+
+test("serve reuses a server only when it records answers as the same reviewer", async () => {
+  const [named, open] = [await freePort(), await freePort()];
+  ports.push(named, open);
+  const serve = (port, ...a) => ["serve", SPEC, "--port", String(port), ...a];
+  const s = await ok(...serve(named, "--reviewer", "alice"));
+  const e = await fails(4, "conflict", ...serve(named, "--reviewer", "bob"));
+  assert.match(e.message, /records answers as 'alice', not as 'bob'/);
+  assert.match(e.next, / --reviewer bob$/, "the suggested command keeps the reviewer");
+  assert.match((await fails(4, "conflict", ...serve(named))).message, /as 'alice', not without a fixed reviewer/);
+  // REVIEWER in the environment counts the same as the flag.
+  const env = await exec(BIN, serve(named), { REVIEWER: "alice" });
+  assert.deepEqual([env.status, JSON.parse(env.stdout).pid], [0, s.pid]);
+  assert.equal((await exec(BIN, serve(named), { REVIEWER: "bob" })).status, 4);
+
+  const o = await ok(...serve(open));
+  assert.equal((await ok(...serve(open))).pid, o.pid);
+  await fails(4, "conflict", ...serve(open, "--reviewer", "alice"));
+});
+
+test("wait on a url whose server hangs exits 8 on time", async () => {
+  const hung = http.createServer(() => {});
+  await new Promise((r) => hung.listen(0, "127.0.0.1", r));
+  const started = Date.now();
+  const e = await fails(8, "timeout", "wait", `http://127.0.0.1:${hung.address().port}/#/task/x`, "--timeout", "0.5s");
+  assert.ok(Date.now() - started < 3000);
+  assert.match(e.message, /no answer from the server/);
+  hung.closeAllConnections();
+  hung.close();
 });
 
 test("serve opens a task; stop refuses a server that is not decision-mill", async () => {

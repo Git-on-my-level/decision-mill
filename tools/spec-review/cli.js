@@ -48,7 +48,7 @@ const COMMANDS = {
     example: "validate specs/todo-lists.md --strict",
   },
   serve: {
-    usage: "serve <file> [--port N]", args: [1, 1], acts: true, about: "Start the review UI in the background and print its url and pid.\nRepeating the command returns the server that is already running.",
+    usage: "serve <file> [--port N]", args: [1, 1], acts: true, about: "Start the review UI in the background and print its url and pid.\nRepeating the command returns the server that is already running; it is refused\nif that server records answers as someone else.",
     flags: { port: ["port", "port to listen on (default: PORT, the hub's, or 4599)"], host: ["HOST", "bind address (default 127.0.0.1)"], reviewer: ["NAME", "who the answers are recorded as"] },
     example: "serve specs/todo-lists.md --port 4601",
   },

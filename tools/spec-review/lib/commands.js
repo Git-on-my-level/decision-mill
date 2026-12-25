@@ -135,12 +135,21 @@ async function serve(ref, o) {
     const link = `${base}/${await deepLink(base, t)}`;
     return { json: { url: link, port, pid, ...extra, stop: stopCmd }, text: `${extra.already_running ? "already serving" : "serving"} ${link} (pid ${pid})\nstop: ${stopCmd}` };
   };
-  const busy = async () => new CliError("conflict", `port ${port} is already in use and does not serve this`, { next: `decision-mill serve ${quote(ref)} --port ${await freePort()}` });
+  // Who a server started by this command would record answers as (config.js order).
+  const reviewer = o.reviewer || process.env.REVIEWER || hub?.reviewer || null;
+  const elsewhere = async (why) => new CliError("conflict", `port ${port} ${why}`, {
+    next: `decision-mill serve ${quote(ref)} --port ${await freePort()}${o.host ? ` --host ${quote(o.host)}` : ""}${o.reviewer ? ` --reviewer ${quote(o.reviewer)}` : ""}` });
+  const busy = () => elsewhere("is already in use and does not serve this");
 
   const there = await probe(base);
   if (there) {
     const has = there.instance?.host === os.hostname() ? there.instance.roots : [];
-    if (roots.every((r) => has.includes(r) || (t.kind === "task" && has.includes(path.dirname(r))))) return done(there.instance.pid, { already_running: true });
+    if (roots.every((r) => has.includes(r) || (t.kind === "task" && has.includes(path.dirname(r))))) {
+      // Reusing a server that records someone else would misattribute the answers.
+      const named = (r) => (r ? `as '${r}'` : "without a fixed reviewer");
+      if (there.instance.reviewer !== reviewer) throw await elsewhere(`already serves this but records answers ${named(there.instance.reviewer)}, not ${named(reviewer)}`);
+      return done(there.instance.pid, { already_running: true });
+    }
     throw await busy();
   }
 
@@ -246,7 +255,7 @@ async function wait(ref, o) {
 
   const b = r.body || {};
   const c = b.counts;
-  const progress = c ? `${c.decided}/${c.decidable} decided, ${c.open} open` : `${b.labeled}/${b.items} labeled${b.waves ? `, waves ${b.waves.state}` : ""}`;
+  const progress = !r.body ? "no answer from the server" : c ? `${c.decided}/${c.decidable} decided, ${c.open} open` : `${b.labeled}/${b.items} labeled${b.waves ? `, waves ${b.waves.state}` : ""}`;
   if (r.code === 2) {
     const again = `decision-mill wait ${quote(ref)} --until ${quote(until)}${o.timeout ? ` --timeout ${quote(o.timeout)}` : ""}`;
     throw new CliError("timeout", `${until} not reached after ${o.timeout || "1h"}: ${progress}`, { retryable: true, next: again });

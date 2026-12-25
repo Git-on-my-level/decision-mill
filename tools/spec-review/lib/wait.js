@@ -86,19 +86,28 @@ export function longPoll(req, res, json, { timeoutS, check, intervalMs = 500 }) 
 // overall deadline. `buildUrl({since, timeout, extra})` returns the next URL.
 // Resolves {code, body, message, httpStatus?}: 0 satisfied, 2 timed out, 1 error
 // (httpStatus says what the server answered; absent means it was unreachable).
+// Every request is aborted at the deadline, so a server that hangs cannot hold the
+// caller longer; `body` is then the last answer, if any. The server is asked to
+// answer slightly before that, so a normal timeout still carries its progress.
+// totalS 0 means one check, which gets a second to answer.
 export async function waitLoop({ buildUrl, totalS, perRequestS = 300, fetchImpl = fetch, onProgress }) {
   const deadline = Date.now() + totalS * 1000;
   let since = null, extra = {}, last = null;
   for (;;) {
-    const left = (deadline - Date.now()) / 1000;
-    const t = Math.max(0, Math.min(perRequestS, Math.ceil(left)));
+    const left = Math.max(0, (deadline - Date.now()) / 1000);
+    const margin = Math.min(0.5, left * 0.2);
+    const t = Number(Math.min(perRequestS, left - margin).toFixed(3));
+    // Timers hold at most 2^31-1 ms; a longer wait is many requests anyway.
+    const signal = AbortSignal.timeout(Math.min(2 ** 31 - 1, Math.ceil((totalS > 0 ? left : 1) * 1000)));
     let res, body;
     try {
-      res = await fetchImpl(buildUrl({ since, timeout: t, extra }));
+      res = await fetchImpl(buildUrl({ since, timeout: t, extra }), { signal });
       body = await res.json().catch(() => null);
     } catch (e) {
+      if (signal.aborted) return { code: 2, body: last, message: "timed out" };
       return { code: 1, body: last, message: `server unreachable: ${e.cause?.code || e.message}` };
     }
+    if (!body && signal.aborted) return { code: 2, body: last, message: "timed out" };
     if (!res.ok || !body) return { code: 1, httpStatus: res.status, body: last, message: `server error ${res.status}: ${(body && body.error) || res.statusText}` };
     last = body;
     if (body.status === "satisfied") return { code: 0, body };
@@ -106,7 +115,7 @@ export async function waitLoop({ buildUrl, totalS, perRequestS = 300, fetchImpl 
     since = body.etag || since;
     extra = body.baseline || extra;
     if (onProgress) onProgress(body);
-    if (Date.now() >= deadline) return { code: 2, body, message: "timed out" };
+    if (Date.now() >= deadline - margin * 1000 - 1) return { code: 2, body, message: "timed out" };
   }
 }
 
