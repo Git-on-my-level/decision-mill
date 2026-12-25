@@ -57,8 +57,8 @@ every few seconds, and so an agent can read the verdict back without being told.
    A permanently maintained spec becomes a third divergent artifact that rots — which
    is exactly the problem you started with.
 
-The gate on step 5 is `validate.js --strict`: a spec cannot be deleted while any
-decision is unreadable without the prose that is about to disappear.
+The gate on step 5 is `decision-mill validate <specs> --strict`: a spec cannot be deleted
+while any decision is unreadable without the prose that is about to disappear.
 
 ## When to use it
 
@@ -92,9 +92,10 @@ Spec mode — bad fit:
 
 ```sh
 git clone https://github.com/Git-on-my-level/decision-mill
-cd decision-mill/tools/spec-review
-npm install          # or: bun install
-node server.js       # → http://127.0.0.1:4599   (bun server.js also works)
+cd decision-mill
+npm install && npm link              # puts decision-mill on your PATH
+cd tools/spec-review
+node server.js                       # → http://127.0.0.1:4599   (bun server.js also works)
 ```
 
 With no configuration the home screen offers the fictional examples: a capability
@@ -122,6 +123,37 @@ add people, accept embedding suggestions, and spot-check a colored word transcri
 and timeline. `kind: speakers` tasks produce per-word diarization truth and compare
 systems with one-to-one and many-to-one speaker mapping. See [LABELS.md](LABELS.md#speaker-mode).
 
+### The command line
+
+Agents use one command for the whole loop:
+
+```sh
+decision-mill serve specs/todo-lists.md --port 4601   # UI in the background; prints its url
+decision-mill wait specs/todo-lists.md --timeout 3h   # blocks until every item is decided
+decision-mill results specs/todo-lists.md             # the decisions
+decision-mill stop --port 4601
+decision-mill validate specs/todo-lists.md --strict
+decision-mill labels --help                           # stats, export, comments, waves, stand-ins
+```
+
+`<file>` is a spec, a directory of specs or a label task directory; `wait` also takes
+the url `serve` prints. The result is one line of JSON on stdout (`--text` for readable
+lines). A failure prints one line of JSON on stderr and nothing on stdout, except that
+`validate` prints its findings as the result and exits 1.
+
+| Exit | Meaning |
+| ---- | ------- |
+| 0 | ok |
+| 1 | failed, or `validate` found errors |
+| 2 | bad arguments |
+| 3 | not found |
+| 4 | refused: the port is taken, or not a server `stop` can stop |
+| 6 | the server at a url is unreachable |
+| 8 | timed out |
+
+`tools/spec-review/validate.js`, `labels.js` and `wait.js` still work, with their own
+output and exit codes (a timeout there is 2).
+
 ### Labeling real data
 
 ```sh
@@ -130,13 +162,13 @@ node server.js --labels ~/.local/share/labels --port 4610
 ```
 
 To label fewer items, add `waves: {count: 3, size: 20}` to the task; between waves
-an agent runs `labels.js infer-prompt`, `import-standin` and `next-wave` (the
+an agent runs `decision-mill labels infer-prompt`, `import-standin` and `next-wave` (the
 procedure is in [LABELS.md](LABELS.md#waves) and the skill).
 
 Label data never goes in git. To label from another machine, keep the loopback bind
 and put a proxy in front, e.g. `tailscale serve --bg --https=4610
 http://127.0.0.1:4610`; the reviewer is then taken from the `Tailscale-User-Login`
-header unless `REVIEWER` is set. Read labels back with `node labels.js stats <task>`.
+header unless `REVIEWER` is set. Read labels back with `decision-mill results <task>`.
 Agents building tasks should follow [`skills/decision-mill/SKILL.md`](skills/decision-mill/SKILL.md).
 
 ### One server for everything
@@ -190,8 +222,8 @@ finished work can be paused, marked done or archived out of the way
 4. Run an extraction swarm ([PLAYBOOK.md](PLAYBOOK.md)) to produce the specs.
 5. Decide. Then read the decisions back with agents. An agent that needs the
    human's verdicts before continuing waits for them instead of polling:
-   `node tools/spec-review/wait.js --url http://127.0.0.1:4601 --until all-decided
-   --timeout 3h` exits 0 when every item is decided, 2 on timeout, 1 on error.
+   `decision-mill wait <specs> --timeout 3h` exits 0 when every item is decided and
+   8 on timeout.
 
 ### Configuration
 
@@ -222,6 +254,7 @@ All optional; every knob is an environment variable read in
 | [`FORMAT.md`](FORMAT.md) | The spec format: item structure, decision vocabulary, the optional per-set `decision-mill.yaml`, and the rules that keep decisions readable after the spec is gone. |
 | [`LABELS.md`](LABELS.md) | The label task format: task.yaml, items.jsonl, append-only label files, rounds, and the agent API. |
 | [`PLAYBOOK.md`](PLAYBOOK.md) | Running extraction swarms, metrics agents, decision consumption, and removal records. |
+| [`bin/decision-mill`](bin/decision-mill) | The command line: `serve`, `wait`, `results`, `stop`, `validate`, `labels`. |
 | [`tools/spec-review/`](tools/spec-review) | The local UI for both modes, the format linter, the labels CLI, and `letters.js` (balanced blind variant letters). Two dependencies, no build step. |
 | [`skills/decision-mill/`](skills/decision-mill/SKILL.md) | The skill future agents load to pick a mode, build a label task, launch it, and read results back. |
 | [`docs/design-notes.md`](docs/design-notes.md) | The real labeling sessions label mode was designed from, and which finding drove which choice. |

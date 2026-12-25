@@ -111,8 +111,8 @@ Practical notes from real sessions:
   decision** is also one click. The undo lands in the note timeline, so the trail
   survives.
 - The orchestrator does not poll while the human works. It runs
-  `node tools/spec-review/wait.js --url http://127.0.0.1:4599 --until all-decided`
-  (or `no-open`, or `--spec <slug>`) as a background waiter and resumes when it exits.
+  `decision-mill wait <spec or directory> --timeout 3h` (or `--until no-open`) as a
+  background waiter and resumes when it exits.
 - Beware the batch-error class: a run of similar items decided quickly, all wrong the
   same way. The commonest version is deciding items whose evidence lives entirely in
   code another team owns. `DELEGATED_PATHS` turns that into a lint warning; the honest
