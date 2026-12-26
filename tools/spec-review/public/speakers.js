@@ -28,7 +28,7 @@ window.Speakers = (() => {
     const list = pref(castKey(c), []); if (!list.includes(label)) setPref(castKey(c), [...list, label]);
   }
   const others = (c = conv()) => data.roster.filter((p) => !cast(c).includes(p));
-  const color = (l) => { if (!isPerson(l)) return "var(--faint)"; const i = cast().indexOf(l); return PALETTE[(i >= 0 ? i : data.roster.indexOf(l)) % PALETTE.length]; };
+  const color = (l) => { if (!isPerson(l)) return "var(--faint)"; const i = cast().indexOf(l); const idx = i >= 0 ? i : data.roster.indexOf(l); return PALETTE[Math.max(0, idx) % PALETTE.length]; };
   const labelText = (l) => (l === "You" ? "Me" : SPECIAL.find((c) => c.id === l)?.label || l);
   const conv = () => data.conversations.find((c) => c.id === convId) || data.conversations[0];
   const segById = (c, id) => c.segments.find((s) => s.id === id);
@@ -238,16 +238,17 @@ window.Speakers = (() => {
     const speed = el("select", { class: "sp-speed", "aria-label": "Playback speed" }, [1, 1.25, 1.5, 2].map((x) => el("option", { value: String(x), selected: a.playbackRate === x }, `${x}×`)));
     speed.addEventListener("change", () => { a.playbackRate = Number(speed.value); });
     const lane = el("div", { class: "sp-lane", title: "Click to jump" });
-    for (const s of c.segments) if (s.label) lane.append(el("i", { style: `left:${(100 * s.start / c.duration_s).toFixed(3)}%;width:${Math.max(0.15, 100 * (s.end - s.start) / c.duration_s).toFixed(3)}%;background:${color(s.label)}` }));
+    const totalDur = c.duration_s > 0 ? c.duration_s : 0;
+    if (totalDur) for (const s of c.segments) if (s.label) lane.append(el("i", { style: `left:${(100 * s.start / totalDur).toFixed(3)}%;width:${Math.max(0.15, 100 * (s.end - s.start) / totalDur).toFixed(3)}%;background:${color(s.label)}` }));
     const head = el("b", { class: "sp-playhead" }); lane.append(head);
-    lane.addEventListener("click", (e) => { const r = lane.getBoundingClientRect(); play(c, (e.clientX - r.left) / r.width * c.duration_s); });
+    lane.addEventListener("click", (e) => { if (!totalDur) return; const r = lane.getBoundingClientRect(); if (r.width > 0) play(c, (e.clientX - r.left) / r.width * totalDur); });
     const bar = el("div", { class: "sp-player" },
       el("div", { class: "sp-row" }, btn({ id: "sp-pp", class: "sp-pp", "aria-label": "Play", onclick: () => { if (a.paused) { stopAt = null; a.play().catch(fail); } else a.pause(); } }, "▶"),
         time, speed, el("label", { class: "sp-toggle" }, el("input", { type: "checkbox", id: "sp-follow", checked: pref("follow", true), onchange: (e) => setPref("follow", e.target.checked) }), " Follow")),
       lane);
     let last = -1;
     onTick = (t) => {
-      time.textContent = `${fmt(t)} / ${fmt(c.duration_s)}`; head.style.left = `${(100 * t / c.duration_s).toFixed(3)}%`;
+      time.textContent = `${fmt(t)} / ${fmt(c.duration_s)}`; head.style.left = totalDur ? `${(100 * t / totalDur).toFixed(3)}%` : "0%";
       if (!wordsIdx) return;
       let lo = 0, hi = c.words.length - 1, f = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (c.words[m][0] <= t) { f = m; lo = m + 1; } else hi = m - 1; }
       if (f >= 0 && t > c.words[f][1] + 0.8) f = -1;
@@ -357,8 +358,7 @@ window.Speakers = (() => {
       if (e.target?.matches?.("input,select,textarea")) return false;
       if (k === "u") { undo().catch(fail); return true; }
       if (tab === "label") {
-        const it = card(); if (!it) return false;
-        const c = conv();
+        const it = card(); const c = conv(); if (!it || !c) return false;
         if (k === " ") {
           const reps = (it.content.representatives?.length ? it.content.representatives : it.content.segments).slice(0, showAll ? undefined : 4);
           const s = segById(c, reps[clipIdx++ % reps.length]); if (s) play(c, s.start, s.end, s.id); return true;
@@ -371,7 +371,7 @@ window.Speakers = (() => {
         if (ch) { write(ch, it.id, "group", data.suggestions[it.id]?.label === ch ? "suggested-accepted" : "human").catch(fail); return true; }
         if (k === "n") { $(".sp-new")?.focus(); return true; }
       } else if (tab === "audit") {
-        const c = conv(), s = c.audit.find((x) => x.label == null); if (!s) return false;
+        const c = conv(), s = c?.audit.find((x) => x.label == null); if (!s) return false;
         if (k === " ") { play(c, s.start, s.end, s.id); return true; }
         const ch = pick(k); if (ch) { write(ch, s.id, "audit").catch(fail); return true; }
       } else if (tab === "transcript" && k === " " && audio) { if (audio.paused) { stopAt = null; audio.play().catch(() => {}); } else audio.pause(); return true; }

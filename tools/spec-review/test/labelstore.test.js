@@ -94,3 +94,11 @@ test("buildRow enforces stand-in confidence in [0, 1]; appendRows ignores empty 
   assert.equal(fs.existsSync(f), false, "empty batch writes nothing");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("buildRow rejects array inputs and empty/boolean stand-in confidence", () => {
+  const ctx = { task, itemIds: new Set(["a"]), reviewer: "bot", source: "model-standin" };
+  assert.match(buildRow([], ctx).error, /must be an object/);
+  for (const bad of ["", false, true]) {
+    assert.match(buildRow({ item_id: "a", label: "keep", confidence: bad }, ctx).error, /confidence/, `confidence=${JSON.stringify(bad)}`);
+  }
+});

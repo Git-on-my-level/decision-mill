@@ -80,12 +80,19 @@ test('ordinary embedding tasks suggest vocabulary labels including noise',()=>{
   assert.equal(suggestions(items,foldRows([{item_id:'a',label:'noise'}]),.45,false).b.label,'noise');
 });
 
-test('auditSample preserves code-point hash on supplementary Unicode IDs; bounds clamp safely',()=>{
+test('auditSample hashes full Unicode code points (no astral surrogate collisions); bounds clamp safely',()=>{
   const segs=Array.from({length:30},(_,i)=>({id:`s${i}`,start:i,end:i+1,w0:0,w1:1,text:'x'}));
-  const c={id:'meeting-😀',words:[[0,1,'hi']],segments:segs};
-  const hash=id=>{let h=2166136261;for(const x of id)h=Math.imul(h^x.charCodeAt(0),16777619);return h>>>0;};
-  const expected=[...segs].sort((a,b)=>hash(c.id+a.id)-hash(c.id+b.id)).slice(0,15).map(s=>s.id);
-  assert.deepEqual(auditSample(c,15).map(s=>s.id),expected);
+  const c1={id:'meeting-😀',words:[[0,1,'hi']],segments:segs};
+  const c2={id:'meeting-😁',words:[[0,1,'hi']],segments:segs};
+  const hash=id=>{let h=2166136261;for(const x of id)h=Math.imul(h^x.codePointAt(0),16777619);return h>>>0;};
+  const expected=[...segs].sort((a,b)=>hash(c1.id+a.id)-hash(c1.id+b.id)).slice(0,15).map(s=>s.id);
+  assert.deepEqual(auditSample(c1,15).map(s=>s.id),expected);
+  // 😀 (U+1F600) and 😁 (U+1F601) share high surrogate 0xD83D; codePointAt(0) keeps them distinct.
+  assert.notDeepEqual(auditSample(c1,15).map(s=>s.id),auditSample(c2,15).map(s=>s.id));
+  // BMP/ASCII IDs keep identical hashes to charCodeAt(0).
+  const bmp={id:'café-42',words:[[0,1,'hi']],segments:segs};
+  const bmpHash=id=>{let h=2166136261;for(const x of id)h=Math.imul(h^x.charCodeAt(0),16777619);return h>>>0;};
+  assert.deepEqual(auditSample(bmp,15).map(s=>s.id),[...segs].sort((a,b)=>bmpHash(bmp.id+a.id)-bmpHash(bmp.id+b.id)).slice(0,15).map(s=>s.id));
   const oob={dir:fixture,task:{audit:{per_conversation:0}},conversations:[{id:'c1',words:[[0,1,'hi'],[1,2,'there']],segments:[{id:'s0',group:'g0',start:0,end:2,w0:-2,w1:99}]}]};
   const res=speakerResults(oob,{reviewers:{rev:{states:foldRows([{item_id:'g0',label:'You'}])}}},'rev');
   assert.deepEqual(res.truth.c1,['You','You']);

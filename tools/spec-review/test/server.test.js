@@ -173,3 +173,35 @@ test("HTTP error handling: bad JSON shapes, oversized body, bad percent-encoding
   assert.equal(badConf.status, 400);
   assert.match(badConf.body.error, /confidence/);
 });
+
+test("HTTP code panel resolves trailing-slash/symlinked roots and blocks symlink escapes; spec write guards", async () => {
+  const dir = copyExamples();
+  const repoDir = path.join(dir, "repo");
+  const outside = path.join(dir, "outside");
+  fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(repoDir, "src/ok.js"), "line1\nline2\n");
+  fs.writeFileSync(path.join(outside, "secret.txt"), "secret\n");
+  const symRoot = path.join(dir, "repo-link");
+  fs.symlinkSync(repoDir, symRoot);
+  fs.symlinkSync(path.join(outside, "secret.txt"), path.join(repoDir, "src/leak.txt"));
+  const s = await startServer({ SPECS_DIR: path.join(dir, "specs"), LABELS_ROOT: path.join(dir, "labels"), REPO_ROOT: `${symRoot}/` });
+  try {
+    const ok = await s.get("/api/code?locator=repo:src/ok.js&lines=1-2");
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.match(ok.body.content, /line1/);
+    const leak = await s.get("/api/code?locator=repo:src/leak.txt");
+    assert.equal(leak.status, 400, JSON.stringify(leak.body));
+    assert.match(leak.body.error, /escapes its root/);
+    // metrics rejects array point entries
+    const badPt = await s.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "metrics", metrics: { as_of: "2026-10-01", source: "ci", points: [[]] } });
+    assert.equal(badPt.status, 400);
+    // append-item rejects falsy body.id mismatch ("" or 0)
+    assert.equal((await s.post("/api/spec/todo-lists/item/DEC-TODO-098", { action: "append-item", id: "", title: "x", meta: { kind: "decision" } })).status, 400);
+    assert.equal((await s.post("/api/spec/todo-lists/item/DEC-TODO-098", { action: "append-item", id: 0, title: "x", meta: { kind: "decision" } })).status, 400);
+    // decision preserves falsy numeric detail (0)
+    const d0 = await s.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "decision", decision: "keep", decision_detail: 0 });
+    assert.equal(d0.status, 200, JSON.stringify(d0.body));
+    assert.equal(d0.body.item.meta.decision_detail, "0");
+  } finally { await s.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

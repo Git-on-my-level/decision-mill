@@ -122,3 +122,24 @@ test("orphan label rows for removed items are excluded from labelDist and filled
   assert.equal(r.counts.filled, 1);
   assert.ok(r.usefulness.lines.some((l) => /more labels for ±7pp/.test(l)), "labelsFor computes sample-size hint");
 });
+
+test("null/empty/boolean scores are treated as missing rather than 0, while 0 is preserved", () => {
+  const { task: scoredTask } = normalizeTask({
+    labels: [{ id: "keep" }, { id: "noise" }],
+    models: [{ id: "m", score_path: "hidden.s", threshold: 0.5, positive_label: "noise", negative_label: "keep" }],
+  }, "t");
+  const scoredItems = [
+    { id: "zero", hidden: { s: 0 } },
+    { id: "missing", hidden: { s: null } },
+    { id: "empty", hidden: { s: "" } },
+    { id: "bool", hidden: { s: false } },
+    { id: "hi", hidden: { s: 0.8 } },
+  ];
+  const scoredLabels = lab({ me: scoredItems.map((it) => h(it.id, it.id === "hi" ? "noise" : "keep")) });
+  const r = computeResults({ task: scoredTask, items: scoredItems, labels: scoredLabels, reviewer: "me" });
+  const m = r.models[0];
+  assert.equal(m.compared, 2, "only numeric 0 and 0.8 are scored");
+  assert.equal(m.missing, 3, "null, empty string, and false are missing");
+  assert.equal(m.agree, 2);
+  assert.equal(m.curve.n, 2);
+});

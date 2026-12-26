@@ -51,8 +51,8 @@ export function progress(c, states) {
 }
 export function auditSample(c, n = 15) {
   // Stable pseudorandom sample: reload cannot cherry-pick a different audit.
-  // Keep code-point iteration (for...of) so existing audit samples on Unicode IDs stay stable.
-  const hash = id => { let h=2166136261; for (const x of id) h=Math.imul(h^x.charCodeAt(0),16777619); return h>>>0; };
+  // Hash full Unicode code points so astral-plane IDs don't collide on high surrogates.
+  const hash = id => { let h=2166136261; for (const x of id) h=Math.imul(h^x.codePointAt(0),16777619); return h>>>0; };
   return [...c.segments].sort((a,b) => hash(c.id+a.id)-hash(c.id+b.id)).slice(0,n);
 }
 // Maximum-weight bipartite matching (Hungarian); padded square handles extra speakers.

@@ -64,7 +64,7 @@ export function parseEnough(v) {
     out[k] = v[k];
   }
   if (v.ci_half_width != null) {
-    const x = Number(v.ci_half_width);
+    const x = v.ci_half_width === "" || typeof v.ci_half_width === "boolean" ? NaN : Number(v.ci_half_width);
     if (!Number.isFinite(x) || x <= 0 || x >= 1) return { error: "enough_when.ci_half_width must be between 0 and 1 (0.1 = ±10 points)" };
     out.ci_half_width = x;
     if (v.model != null) out.model = String(v.model);
@@ -84,7 +84,7 @@ export function normalizePurpose(raw, warnings = []) {
     out.enough_when = e && !e.error ? e : e && e.text ? { text: e.text } : null;
   }
   if (r.minutes_per_round != null) {
-    const n = Number(r.minutes_per_round);
+    const n = r.minutes_per_round === "" || typeof r.minutes_per_round === "boolean" ? NaN : Number(r.minutes_per_round);
     if (!Number.isFinite(n) || n <= 0) warnings.push("minutes_per_round must be a positive number");
     else out.minutes_per_round = n;
   }
@@ -160,7 +160,7 @@ export function loadWorkspaceFile(dir) {
   const out = { id: workspaceId(path.basename(dir)) || DEFAULT_WORKSPACE, title: null, project: null, owner: null, file, errors: [] };
   let raw;
   try { raw = yaml.load(fs.readFileSync(file, "utf8")); } catch (e) { out.errors.push(`${WORKSPACE_FILE}: ${e.message}`); return out; }
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && !(raw instanceof Date) && !ArrayBuffer.isView(raw)) {
     if (raw.id != null && workspaceId(raw.id)) out.id = workspaceId(raw.id);
     for (const k of ["title", "project", "owner"]) if (raw[k] != null) out[k] = String(raw[k]);
   } else if (raw != null) out.errors.push(`${WORKSPACE_FILE} must be a mapping`);

@@ -279,3 +279,89 @@ test("parser handles empty/CRLF/non-mapping frontmatter and non-mapping adjudica
   assert.equal(loaded.locatorRoots.good, path.resolve(dir, "sub"));
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("parser preserves falsy YAML scalars (0, false, '') so non-mapping guards catch them", () => {
+  const fmHead = "---\nspec: s\ntitle: T\nstatus: draft\nbaseline: abc\n---\n\n";
+  for (const scalar of ["0", "false", '""', ".nan", "2026-01-01"]) {
+    assert.match(parseFrontmatter(`---\n${scalar}\n---\n`).error, /yaml mapping/, `frontmatter ${scalar}`);
+    const parsed = parseSpec(`${fmHead}### DEC-S-001 — t\n\n\`\`\`adjudication\n${scalar}\n\`\`\`\n`);
+    assert.ok(parsed.errors.some((e) => /DEC-S-001: adjudication block must be a yaml mapping/.test(e)), `fence ${scalar}: ${parsed.errors.join("; ")}`);
+  }
+  // Empty / null fences stay an empty mapping (missing kind, not non-mapping).
+  for (const empty of ["", "null\n", "# comment\n"]) {
+    const parsed = parseSpec(`${fmHead}### DEC-S-001 — t\n\n\`\`\`adjudication\n${empty}\`\`\`\n`);
+    assert.deepEqual(parsed.errors, [], `empty fence ${JSON.stringify(empty)}`);
+    assert.deepEqual(parsed.items[0].meta, {});
+  }
+  // Falsy meta.id scalars are flagged as id mismatches rather than skipped.
+  for (const badId of ["0", "false", '""']) {
+    const parsed = parseSpec(`${fmHead}### DEC-S-001 — t\n\n\`\`\`adjudication\nid: ${badId}\nkind: decision\n\`\`\`\n`);
+    assert.ok(parsed.errors.some((e) => /DEC-S-001: yaml id mismatch/.test(e)), `meta.id ${badId}`);
+  }
+  // Falsy decision_detail scalar (0 / false) satisfies requires_detail instead of being treated as empty.
+  const decisions = normalizeDecisions([{ id: "extend", requires_detail: true }]).decisions;
+  const zeroDetail = validateSpecText(spec("s", [["DEC-S-001", "kind: decision\nstatus: decided\ndecision: extend\ndecision_detail: 0"]]), "s", { decisions });
+  assert.ok(!zeroDetail.warnings.some((w) => /requires a decision_detail/.test(w)));
+  // Array evidence/note entries and Date metrics are flagged cleanly.
+  const badEntries = validateSpecText(spec("s", [["DEC-S-001", "kind: decision\nevidence:\n  - []\nnotes:\n  - []\nmetrics: 2026-01-01"]]), "s");
+  assert.ok(badEntries.errors.some((e) => /evidence entry must be a mapping/.test(e)));
+  assert.ok(badEntries.errors.some((e) => /malformed note entry/.test(e)));
+  assert.ok(badEntries.warnings.some((w) => /metrics must be a mapping/.test(w)));
+  // splitLocator rejects backslash traversal; loadSpecSetConfig & loadHub reject Date non-mappings.
+  assert.match(splitLocator("omi:..\\secret", { omi: "/a" }).error, /invalid locator path/);
+  assert.match(splitLocator("omi:\\abs", { omi: "/a" }).error, /invalid locator path/);
+  const dir = tmpdir();
+  try {
+    fs.writeFileSync(path.join(dir, "decision-mill.yaml"), "2026-01-01\n");
+    assert.ok(loadSpecSetConfig(dir).errors.some((e) => /must be a mapping/.test(e)));
+    const hub = path.join(dir, "hub.yaml");
+    fs.writeFileSync(hub, "2026-01-01\n");
+    assert.ok(loadHub(hub).errors.some((e) => /must be a mapping/.test(e)));
+    assert.ok(normalizeDecisions([[]]).errors.some((e) => /needs an id/.test(e)));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("validate-run normalizes relative, trailing-slash, and symlinked roots and blocks symlink escapes", () => {
+  const root = tmpdir("dm-roots-");
+  try {
+    const specs = path.join(root, "specs");
+    const repo = path.join(root, "repo");
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(specs);
+    fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(repo, "src/ok.js"), "export const ok = 1;\n");
+    fs.writeFileSync(path.join(outside, "secret.txt"), "nope\n");
+    fs.symlinkSync(repo, path.join(root, "repo-link"));
+    fs.symlinkSync(path.join(outside, "secret.txt"), path.join(repo, "src/escape.txt"));
+    fs.writeFileSync(path.join(specs, "one.md"), spec("one", [["DEC-ONE-001", "kind: decision\nevidence:\n  - locator: repo:src/ok.js"], ["GEN-ONE-001", "kind: general"]]));
+
+    // Trailing-slash REPO_ROOT
+    let r = runValidate(["--locators", "--strict"], { SPECS_DIR: specs, REPO_ROOT: `${repo}/` });
+    assert.equal(r.status, 0, r.stdout);
+
+    // Relative REPO_ROOT (relative to TOOL cwd)
+    const relRepo = path.relative(TOOL, repo);
+    r = runValidate(["--locators", "--strict"], { SPECS_DIR: specs, REPO_ROOT: relRepo });
+    assert.equal(r.status, 0, r.stdout);
+
+    // Symlinked REPO_ROOT (with and without trailing slash)
+    for (const sym of [path.join(root, "repo-link"), `${path.join(root, "repo-link")}/`]) {
+      r = runValidate(["--locators", "--strict"], { SPECS_DIR: specs, REPO_ROOT: sym });
+      assert.equal(r.status, 0, `${sym}: ${r.stdout}`);
+    }
+
+    // decision-mill.yaml locator_roots pointing at a relative symlink with trailing slash
+    fs.writeFileSync(path.join(specs, "decision-mill.yaml"), "locator_roots:\n  code: ../repo-link/\n");
+    fs.writeFileSync(path.join(specs, "one.md"), spec("one", [["DEC-ONE-001", "kind: decision\nevidence:\n  - locator: code:src/ok.js"], ["GEN-ONE-001", "kind: general"]]));
+    r = runValidate(["--locators", "--strict"], { SPECS_DIR: specs });
+    assert.equal(r.status, 0, r.stdout);
+    fs.rmSync(path.join(specs, "decision-mill.yaml"));
+
+    // Symlink inside root pointing outside root must fail --locators
+    fs.writeFileSync(path.join(specs, "one.md"), spec("one", [["DEC-ONE-001", "kind: decision\nevidence:\n  - locator: repo:src/escape.txt"], ["GEN-ONE-001", "kind: general"]]));
+    r = runValidate(["--locators"], { SPECS_DIR: specs, REPO_ROOT: repo });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /locator not in checkout: repo:src\/escape\.txt/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

@@ -142,3 +142,18 @@ workspaces:
     fs.rmSync(other, { recursive: true, force: true });
   }
 });
+
+test("lifecycle rejects boolean numeric fields and YAML Date workspace.yaml", async () => {
+  const { loadWorkspaceFile } = await import("../lib/lifecycle.js");
+  assert.match(parseEnough({ ci_half_width: true }).error, /ci_half_width/);
+  assert.match(parseEnough({ ci_half_width: "" }).error, /ci_half_width/);
+  const w = [];
+  const p = normalizePurpose({ minutes_per_round: true }, w);
+  assert.equal(p.minutes_per_round, null);
+  assert.ok(w.some((x) => /minutes_per_round/.test(x)));
+  const dir = tmpdir();
+  try {
+    fs.writeFileSync(path.join(dir, "workspace.yaml"), "2026-01-01\n");
+    assert.ok(loadWorkspaceFile(dir).errors.some((e) => /must be a mapping/.test(e)));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

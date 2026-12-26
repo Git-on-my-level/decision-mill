@@ -55,7 +55,7 @@ export function normalizeDecisions(raw) {
   const out = [];
   for (const [i, d] of raw.entries()) {
     const entry = typeof d === "string" ? { id: d } : d;
-    if (!entry || typeof entry !== "object" || !entry.id) { errors.push(`decisions[${i}] needs an id`); continue; }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || entry.id == null || entry.id === "") { errors.push(`decisions[${i}] needs an id`); continue; }
     const id = String(entry.id);
     if (!DECISION_ID_RE.test(id)) { errors.push(`decision id '${id}' must be lowercase letters, digits, - or _ (it is the stored value)`); continue; }
     if (id.startsWith("unify-on-")) { errors.push(`decision id '${id}': declare {id: unify} for the unify-on-<target> flow`); continue; }
@@ -112,7 +112,7 @@ export function loadSpecSetConfig(dir) {
   let raw;
   try { raw = yaml.load(fs.readFileSync(file, "utf8")); } catch (e) { out.errors.push(`${SET_CONFIG_FILE}: ${e.message}`); return out; }
   if (raw == null) return out;
-  if (typeof raw !== "object" || Array.isArray(raw)) { out.errors.push(`${SET_CONFIG_FILE} must be a mapping`); return out; }
+  if (typeof raw !== "object" || Array.isArray(raw) || raw instanceof Date || ArrayBuffer.isView(raw)) { out.errors.push(`${SET_CONFIG_FILE} must be a mapping`); return out; }
   for (const k of Object.keys(raw)) if (!KNOWN_KEYS.has(k)) out.warnings.push(`${SET_CONFIG_FILE}: unknown key '${k}' (want instructions, decisions, options, locator_roots, workspace, status, decision)`);
   // Workspace and lifecycle, as for label tasks (lib/lifecycle.js).
   const lc = normalizeLifecycle(raw, out.warnings);
@@ -184,6 +184,6 @@ export function splitLocator(locator, roots) {
   if (!Object.hasOwn(roots, scheme)) return { error: `unknown locator scheme '${scheme}:' (declared: ${want})` };
   const rel = s.slice(colon + 1).replace(/\/+$/, "");
   if (!rel) return { error: "empty locator path" };
-  if (rel.startsWith("/") || rel.startsWith("~") || rel.split("/").includes("..") || rel.split("/")[0] === ".") return { error: "invalid locator path (use a path relative to the root)" };
+  if (rel.startsWith("/") || rel.startsWith("\\") || rel.startsWith("~") || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..") || rel.split(/[\\/]/)[0] === ".") return { error: "invalid locator path (use a path relative to the root)" };
   return { scheme, rel, root: roots[scheme] };
 }

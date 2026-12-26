@@ -115,7 +115,7 @@ export const publicComment = (c) => ({ comment_id: c.comment_id, item_id: c.item
 // Validate one comment action against the task and this reviewer's own comments.
 // action: create | edit | delete | restore. Returns { row } or { error }.
 export function buildCommentRow(input, { task, itemIds, reviewer, own, now = new Date() }) {
-  if (!input || typeof input !== "object") return { error: "body must be an object" };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "body must be an object" };
   const action = input.action || (input.comment_id ? "edit" : "create");
   const tags = (task.comment_tags || []).map((t) => t.id);
   const checkTags = (v) => {
@@ -135,7 +135,8 @@ export function buildCommentRow(input, { task, itemIds, reviewer, own, now = new
     if (!ANCHOR_RE.test(anchor)) return { error: "anchor required (the block the quote sits in, e.g. \"A\" or \"seg:3\"), at most 120 characters" };
     const quote = String(input.quote ?? "");
     if (!quote.trim()) return { error: "quote required (the selected text)" };
-    const start = Number(input.start), end = Number(input.end);
+    const toOffset = (v) => (v == null || v === "" || typeof v === "boolean" ? NaN : Number(v));
+    const start = toOffset(input.start), end = toOffset(input.end);
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) return { error: "start and end must be character offsets with 0 <= start < end" };
     const text = String(input.text ?? "").trim();
     const tg = checkTags(input.tags);

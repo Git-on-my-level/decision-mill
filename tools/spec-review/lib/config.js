@@ -84,7 +84,7 @@ export function loadHub(file) {
   try { raw = yaml.load(fs.readFileSync(hub.file, "utf8")); }
   catch (e) { hub.errors.push(e.code === "ENOENT" ? `hub file not found: ${hub.file}` : `hub file: ${e.message}`); return hub; }
   if (raw == null) return hub;
-  if (typeof raw !== "object" || Array.isArray(raw)) { hub.errors.push("hub file must be a mapping"); return hub; }
+  if (typeof raw !== "object" || Array.isArray(raw) || raw instanceof Date || ArrayBuffer.isView(raw)) { hub.errors.push("hub file must be a mapping"); return hub; }
   const base = path.dirname(hub.file);
   const known = new Set(["title", "labels", "specs", "workspaces", "port", "host", "reviewer", "project_name", "locator_roots"]);
   for (const k of Object.keys(raw)) if (!known.has(k)) hub.warnings.push(`hub: unknown key '${k}' (want ${[...known].join(", ")})`);
@@ -134,12 +134,13 @@ const envRoots = parseLocatorRoots(process.env.LOCATOR_ROOTS);
 if (envRoots.errors.length) throw new Error(`LOCATOR_ROOTS: ${envRoots.errors.join("; ")}`);
 // A hub's locator_roots count as configured on purpose, below the environment.
 if (HUB) for (const [k, v] of Object.entries(HUB.locatorRoots)) if (!(k in envRoots.roots)) envRoots.roots[k] = v;
-const singleExplicit = Boolean(process.env.LOCATOR_PREFIX || process.env.REPO_ROOT);
+const envRepoRoot = process.env.REPO_ROOT?.trim() || "";
+const singleExplicit = Boolean(process.env.LOCATOR_PREFIX || envRepoRoot);
 // Global roots, in declaration order. Without LOCATOR_ROOTS this is exactly the old
 // single root: `repo:` (or LOCATOR_PREFIX) -> REPO_ROOT (default: this repository).
 export const LOCATOR_ROOTS = (() => {
   const out = {};
-  if (!Object.keys(envRoots.roots).length || singleExplicit) out[primaryScheme] = process.env.REPO_ROOT || PROJECT_ROOT;
+  if (!Object.keys(envRoots.roots).length || singleExplicit) out[primaryScheme] = envRepoRoot ? path.resolve(expandHome(envRepoRoot)) : PROJECT_ROOT;
   for (const [k, v] of Object.entries(envRoots.roots)) if (!(k in out)) out[k] = v;
   return out;
 })();
