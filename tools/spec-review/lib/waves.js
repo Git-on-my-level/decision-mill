@@ -27,6 +27,7 @@ import { wilson } from "./stats.js";
 import { safeReviewer } from "./labelstore.js";
 
 export const WAVE_STRATEGIES = new Set(["stratified", "proportional", "random"]);
+const numOrNaN = (v) => (v == null || v === "" || typeof v === "boolean" ? NaN : Number(v));
 
 // ---------- config ----------
 
@@ -49,7 +50,8 @@ export function normalizeWaves(raw, taskId, errors, warnings) {
     if (m == null) return out;
     if (typeof m !== "object" || Array.isArray(m)) { warnings.push(`waves.first.${name} must be a mapping of stratum (or glob) to number`); return out; }
     for (const [k, v] of Object.entries(m)) {
-      if (Number.isFinite(Number(v)) && Number(v) >= 0) out[k] = Number(v);
+      const n = numOrNaN(v);
+      if (Number.isFinite(n) && n >= 0) out[k] = n;
       else warnings.push(`waves.first.${name}.${k} must be a non-negative number`);
     }
     return out;
@@ -61,7 +63,7 @@ export function normalizeWaves(raw, taskId, errors, warnings) {
   else mix = { uncertain: mix.uncertain / total, disagree: mix.disagree / total, coverage: mix.coverage / total };
   const last = w.last == null ? "random" : String(w.last);
   if (last !== "random" && last !== "targeted") warnings.push(`waves.last '${last}' unknown (want random|targeted)`);
-  const accept = w.accept == null ? 0.85 : Number(w.accept);
+  const accept = w.accept == null ? 0.85 : numOrNaN(w.accept);
   if (!(accept > 0 && accept <= 1)) warnings.push("waves.accept must be a fraction in (0, 1]");
   return {
     count: posInt(w.count, 3, "count"),
@@ -76,7 +78,7 @@ export function normalizeWaves(raw, taskId, errors, warnings) {
     group_by: w.group_by ? String(w.group_by) : null,
   };
 }
-function num(v, d) { return v == null || !Number.isFinite(Number(v)) || Number(v) < 0 ? d : Number(v); }
+function num(v, d) { const n = numOrNaN(v); return !Number.isFinite(n) || n < 0 ? d : n; }
 
 // `nano_discard_*` style globs; everything else is an exact stratum name.
 function globMatch(pattern, s) {
@@ -176,7 +178,7 @@ function spreadPick(list, k, task, seed) {
   const m = scoredModel(task);
   const base = hashOrder(list, seed);
   if (!m || k >= base.length) return base.slice(0, k);
-  const scored = base.map((it) => ({ it, s: Number(getPath(it, m.score_path)) }));
+  const scored = base.map((it) => ({ it, s: numOrNaN(getPath(it, m.score_path)) }));
   if (scored.some((x) => !Number.isFinite(x.s))) return base.slice(0, k);
   scored.sort((a, b) => a.s - b.s);
   const out = [];
@@ -257,14 +259,14 @@ function groupLimited(list, groupBy) {
 function confOf(pred, abstainIds) {
   if (!pred) return -1;
   if (abstainIds.has(pred.label)) return 0;
-  const c = Number(pred.confidence);
+  const c = numOrNaN(pred.confidence);
   return Number.isFinite(c) ? c : 0.5;
 }
 
 function scoreBin(it, task) {
   const m = scoredModel(task);
   if (!m) return "";
-  const s = Number(getPath(it, m.score_path));
+  const s = numOrNaN(getPath(it, m.score_path));
   if (!Number.isFinite(s)) return "";
   return `b${Math.min(4, Math.max(0, Math.floor(s * 5)))}`;
 }
@@ -359,7 +361,7 @@ export function waveStatus({ task, items, waves, labels, reviewer }) {
   return {
     reviewer: who, standin: cfg.standin, count: cfg.count, size: cfg.size, frozen: waves.length,
     current: current === -1 ? null : current + 1, state,
-    labeled: human.size, items: items.length,
+    labeled: items.filter((it) => human.has(it.id)).length, items: items.length,
     candidates: candidates.length, covered, fresh, lastHumanAt: lastHumanAt || null,
     nextStrategy: waves.length >= cfg.count ? null : next === 1 ? cfg.first.strategy : next === cfg.count && cfg.last === "random" ? "random" : "targeted",
     waves: waves.map((w) => ({ n: w.wave, size: w.ids.length, labeled: w.ids.filter((id) => human.has(id)).length, strategy: w.strategy, frozen_at: w.frozen_at })),
@@ -450,7 +452,7 @@ export function evaluateStandin({ task, waves, human }) {
       };
       tally(row);
       if (pool) tally(pool);
-      const c = Number(x.prediction.confidence);
+      const c = numOrNaN(x.prediction.confidence);
       tally(!Number.isFinite(c) ? conf.mid : c >= 0.8 ? conf.high : c >= 0.6 ? conf.mid : conf.low);
       if (!abstainIds.has(x.prediction.label) && x.prediction.label !== h.label) misses.push({ item_id: x.id, wave: w.wave, predicted: x.prediction.label, confidence: x.prediction.confidence ?? null, human: h.label });
     }

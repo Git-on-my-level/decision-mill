@@ -203,3 +203,12 @@ test("the bundled variants demo loads with balanced letters", () => {
 test("comment-logic: locateQuote ignores negative start offsets", () => {
   assert.deepEqual(CL.locateQuote("abc def abc", "abc", -3), { start: 0, end: 3 });
 });
+
+test("buildCommentRow rejects array inputs and null/empty/boolean offsets", () => {
+  const task = variantTask();
+  const ctx = { task, itemIds: new Set(["i1"]), reviewer: "d", own: new Map() };
+  assert.match(buildCommentRow([], ctx).error, /must be an object/);
+  for (const [start, end] of [[null, 2], ["", 2], [false, 2], [0, true], [0, ""]]) {
+    assert.match(buildCommentRow({ item_id: "i1", anchor: "A", quote: "x", start, end, text: "t" }, ctx).error, /offsets/, `offsets ${JSON.stringify([start, end])}`);
+  }
+});

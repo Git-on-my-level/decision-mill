@@ -1261,7 +1261,7 @@ async function pick(labelId, source = "human") {
     const prev = L.cache.get(id);
     L.cache.set(id, { ...(prev || {}), item: res.item || prev?.item, state: res.state });
     const row = L.index.get(id);
-    if (row) { row.label = res.state.label; row.note = res.state.note; if (res.item.stratum != null) row.stratum = res.item.stratum; }
+    if (row) { row.label = res.state.label; row.note = res.state.note; if (res.item?.stratum != null) row.stratum = res.item.stratum; }
     delete L.noteDraft[id]; delete L.fieldDraft[id];
     L.noteOpen = false;
     L.undo.push(id);
@@ -1782,7 +1782,8 @@ App.help.label = [
   ["Shift+L · I · R", "Label · Items · Results tab"],
 ];
 App.keyHandlers.label = (e) => {
-  if (L.task?.kind === "speakers") return Speakers.key(e);
+  if (!L.task) return false;
+  if (L.task.kind === "speakers") return Speakers.key(e);
   const k = e.key;
   const tabKey = { L: "", I: "/items", R: "/results" }[k];
   if (tabKey != null) { location.hash = `${App.taskHref(L.taskId)}${tabKey}`; return true; }

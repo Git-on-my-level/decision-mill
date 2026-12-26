@@ -217,3 +217,18 @@ test("pair sides may carry their own audio and summary", () => {
   assert.ok(problems.some((p) => /side B: summary must be text/.test(p)));
   assert.ok(problems.some((p) => /side B: audio.offset_s must be a number/.test(p)));
 });
+
+test("pairProblems flags boolean numeric fields and backslash audio.src traversal", () => {
+  const problems = pairProblems({
+    sides: [
+      { id: "A", duration_s: false, start: true, audio: { src: "media\\..\\secret.m4a", offset_s: false } },
+      { id: "B" },
+    ],
+    segments: [{ side: "A", start: false, text: "hi" }],
+  });
+  assert.ok(problems.some((p) => /duration_s must be a number/.test(p)));
+  assert.ok(problems.some((p) => /start must be a number/.test(p)));
+  assert.ok(problems.some((p) => /audio\.src must be a relative path/.test(p)));
+  assert.ok(problems.some((p) => /audio\.offset_s must be a number/.test(p)));
+  assert.ok(problems.some((p) => /have no start time/.test(p)));
+});

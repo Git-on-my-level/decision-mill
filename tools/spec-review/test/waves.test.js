@@ -288,3 +288,32 @@ test("prepareStandinRows does not mutate caller rows and rejects non-objects; ex
   assert.match(csv.stdout, /"line1\r\n""line2"""/);
   fs.rmSync(path.dirname(dir2), { recursive: true, force: true });
 });
+
+test("evaluateStandin routes null confidence to mid (not 0/low) and wavesResults excludes orphan human rows", () => {
+  const task = normalizeTask({ ...TASK, waves: { accept: 0.8 } }, "t").task;
+  const waves = [{
+    wave: 2, strategy: "random",
+    items: [
+      { id: "r1", prediction: { label: "keep", confidence: null } },
+      { id: "r2", prediction: { label: "keep", confidence: 0 } },
+    ],
+  }];
+  const human = new Map([["r1", { label: "keep" }], ["r2", { label: "noise" }]]);
+  const ev = evaluateStandin({ task, waves, human });
+  assert.deepEqual([ev.calibration.mid.agree, ev.calibration.mid.compared], [1, 1], "null confidence falls in mid");
+  assert.deepEqual([ev.calibration.low.agree, ev.calibration.low.compared], [0, 1], "explicit 0 confidence falls in low");
+  // Orphan human label for removed item does not inflate final.human or status.labeled.
+  const { dir, task: wt, items } = mkTaskDir({ size: 5 });
+  try {
+    writeRows(dir, "david", [humanLabel("a0", "keep", 1), humanLabel("removed-item", "noise", 2)]);
+    const labels = readTaskLabels(dir);
+    const res = computeResults({ task: wt, items, labels, reviewer: "david", waves: [] });
+    assert.equal(res.waves.final.human, 1);
+    assert.equal(res.waves.status.labeled, 1);
+    assert.equal(res.waves.final.human + res.waves.final.standin + res.waves.final.uncovered, res.waves.final.items);
+    const w = [];
+    normalizeWaves({ accept: true, first: { quota: { a: false } } }, "t", [], w);
+    assert.ok(w.some((x) => /accept/.test(x)));
+    assert.ok(w.some((x) => /quota\.a/.test(x)));
+  } finally { fs.rmSync(path.dirname(dir), { recursive: true, force: true }); }
+});

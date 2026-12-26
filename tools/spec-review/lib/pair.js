@@ -4,7 +4,7 @@
 // the older transcript convention (DIVIDER rows, "A · " / "B · " speaker names).
 
 const isObj = (v) => v != null && typeof v === "object" && !Array.isArray(v);
-const finite = (v) => v != null && v !== "" && Number.isFinite(Number(v));
+const finite = (v) => v != null && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v));
 
 // Problems with a pair content block, as warnings (the item is still shown).
 export function pairProblems(c) {
@@ -21,7 +21,7 @@ export function pairProblems(c) {
     if (s.summary != null && typeof s.summary !== "string") out.push(`pair side ${s.id}: summary must be text (markdown)`);
     if (s.audio != null) {
       const src = isObj(s.audio) ? String(s.audio.src || "") : "";
-      if (!src || src.startsWith("/") || src.split("/").includes("..") || !src.startsWith("media/")) out.push(`pair side ${s.id}: audio.src must be a relative path under media/ (got '${src}')`);
+      if (!src || src.startsWith("/") || src.startsWith("\\") || src.split(/[\\/]/).includes("..") || !src.startsWith("media/")) out.push(`pair side ${s.id}: audio.src must be a relative path under media/ (got '${src}')`);
       if (isObj(s.audio) && s.audio.offset_s != null && !finite(s.audio.offset_s)) out.push(`pair side ${s.id}: audio.offset_s must be a number`);
     }
   }

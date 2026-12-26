@@ -39,8 +39,9 @@ export function getPath(obj, dotted) {
 export function normalizeTask(raw, dirName) {
   const errors = [];
   const warnings = [];
-  const t = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {};
-  if (!raw || typeof raw !== "object") errors.push("task.yaml must be a mapping");
+  const isMap = raw != null && typeof raw === "object" && !Array.isArray(raw) && !(raw instanceof Date) && !ArrayBuffer.isView(raw);
+  const t = isMap ? { ...raw } : {};
+  if (!isMap) errors.push("task.yaml must be a mapping");
   t.id = t.id ? String(t.id) : dirName;
   if (dirName && t.id !== dirName) warnings.push(`task id '${t.id}' differs from directory name '${dirName}' — the directory name is used in URLs`);
   t.id = dirName || t.id;
@@ -81,10 +82,10 @@ export function normalizeTask(raw, dirName) {
   if (!labels.length) errors.push("task.yaml needs at least one entry under labels");
   t.labels = [];
   for (const [i, l] of labels.entries()) {
-    if (!l || typeof l !== "object" || !l.id) { errors.push(`labels[${i}] needs an id`); continue; }
+    if (!l || typeof l !== "object" || Array.isArray(l) || l.id == null || l.id === "") { errors.push(`labels[${i}] needs an id`); continue; }
     const id = String(l.id);
     if (t.labels.some((x) => x.id === id)) { errors.push(`duplicate label id '${id}'`); continue; }
-    const out = { ...l, id, label: l.label ? String(l.label) : id, key: l.key != null ? String(l.key).toLowerCase() : null };
+    const out = { ...l, id, label: l.label != null && l.label !== "" ? String(l.label) : id, key: l.key != null && String(l.key) !== "" ? String(l.key).toLowerCase() : null };
     out.abstain = isAbstain(out);
     t.labels.push(out);
   }
@@ -109,12 +110,12 @@ export function normalizeTask(raw, dirName) {
   const fields = Array.isArray(t.fields) ? t.fields : [];
   t.fields = [];
   for (const [i, f] of fields.entries()) {
-    if (!f || typeof f !== "object" || !f.id) { errors.push(`fields[${i}] needs an id`); continue; }
+    if (!f || typeof f !== "object" || Array.isArray(f) || f.id == null || f.id === "") { errors.push(`fields[${i}] needs an id`); continue; }
     const type = f.type ? String(f.type) : "checkbox";
     if (!FIELD_TYPES.has(type)) { errors.push(`field '${f.id}': unknown type '${type}' (want checkbox|choice|text)`); continue; }
-    const out = { ...f, id: String(f.id), type, label: f.label ? String(f.label) : String(f.id), key: f.key != null ? String(f.key).toLowerCase() : null };
+    const out = { ...f, id: String(f.id), type, label: f.label != null && f.label !== "" ? String(f.label) : String(f.id), key: f.key != null && String(f.key) !== "" ? String(f.key).toLowerCase() : null };
     if (type === "choice") {
-      out.options = (Array.isArray(f.options) ? f.options : []).filter((o) => o != null).map((o) => (typeof o === "object" ? { id: String(o.id ?? ""), label: String(o.label || o.id || "") } : { id: String(o), label: String(o) })).filter((o) => o.id);
+      out.options = (Array.isArray(f.options) ? f.options : []).filter((o) => o != null).map((o) => (typeof o === "object" ? { id: String(o.id ?? ""), label: String(o.label != null && o.label !== "" ? o.label : o.id ?? "") } : { id: String(o), label: String(o) })).filter((o) => o.id);
       if (!out.options.length) errors.push(`field '${out.id}': choice needs options`);
     }
     if (out.key) {
@@ -130,7 +131,7 @@ export function normalizeTask(raw, dirName) {
   const models = Array.isArray(t.models) ? t.models : [];
   t.models = [];
   for (const [i, m] of models.entries()) {
-    if (!m || typeof m !== "object" || !m.id) { errors.push(`models[${i}] needs an id`); continue; }
+    if (!m || typeof m !== "object" || Array.isArray(m) || m.id == null || m.id === "") { errors.push(`models[${i}] needs an id`); continue; }
     if (!m.verdict_path && !m.score_path) warnings.push(`model '${m.id}' has neither verdict_path nor score_path — nothing to compare`);
     if (m.positive_label != null && !t.labels.some((l) => l.id === String(m.positive_label))) {
       warnings.push(`model '${m.id}': positive_label '${m.positive_label}' is not a label id`);
@@ -172,13 +173,13 @@ export function parseItems(text, task) {
     if (it.media != null && !Array.isArray(it.media)) warnings.push(`${it.id}: media must be a list`);
     for (const md of Array.isArray(it.media) ? it.media : []) {
       const src = String(md?.src || "");
-      if (!src || src.startsWith("/") || src.split("/").includes("..")) warnings.push(`${it.id}: media src must be a relative path inside the task (got '${src}')`);
+      if (!src || src.startsWith("/") || src.startsWith("\\") || path.isAbsolute(src) || src.split(/[\\/]/).includes("..")) warnings.push(`${it.id}: media src must be a relative path inside the task (got '${src}')`);
     }
     for (const m of task?.models || []) {
       const v = getPath(it, m.verdict_path);
       if (v != null && labelIds.size && !labelIds.has(String(v))) warnings.push(`${it.id}: model '${m.id}' verdict '${v}' is not a label id`);
       const s = getPath(it, m.score_path);
-      if (s != null && !Number.isFinite(Number(s))) warnings.push(`${it.id}: model '${m.id}' score '${s}' is not a number`);
+      if (s != null && (s === "" || typeof s === "boolean" || !Number.isFinite(Number(s)))) warnings.push(`${it.id}: model '${m.id}' score '${s}' is not a number`);
     }
     if (it.centroid != null && (!Array.isArray(it.centroid) || !it.centroid.length || !it.centroid.every(Number.isFinite))) errors.push(`${it.id}: centroid needs finite numbers`);
     items.push(it);

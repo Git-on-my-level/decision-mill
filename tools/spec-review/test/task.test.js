@@ -56,3 +56,30 @@ test("choice field options tolerate null entries without crashing", () => {
   assert.deepEqual(errors, []);
   assert.deepEqual(task.fields[0].options, [{ id: "a", label: "a" }, { id: "b", label: "B" }]);
 });
+
+test("normalizeTask rejects array/Date root and preserves falsy scalar ids; parseItems flags backslash media and empty/boolean scores", () => {
+  assert.ok(normalizeTask(["not-a-map"], "x").errors.some((e) => /must be a mapping/.test(e)));
+  assert.ok(normalizeTask(new Date(), "x").errors.some((e) => /must be a mapping/.test(e)));
+  const { task, errors } = normalizeTask({
+    labels: [{ id: 0, label: 0 }, { id: false }],
+    fields: [{ id: 0, type: "choice", options: [{ id: 0, label: 0 }, { id: false }] }],
+    models: [{ id: 0, score_path: "hidden.s" }],
+  }, "x");
+  assert.deepEqual(errors, []);
+  assert.equal(task.labels[0].id, "0");
+  assert.equal(task.labels[0].label, "0");
+  assert.equal(task.labels[1].id, "false");
+  assert.equal(task.fields[0].id, "0");
+  assert.deepEqual(task.fields[0].options, [{ id: "0", label: "0" }, { id: "false", label: "false" }]);
+  assert.equal(task.models[0].id, "0");
+  const lines = [
+    JSON.stringify({ id: "ok0", content: { type: "text", body: "a" }, hidden: { s: 0 } }),
+    JSON.stringify({ id: "bad1", content: { type: "text", body: "a" }, hidden: { s: "" }, media: [{ src: "media\\..\\secret" }] }),
+    JSON.stringify({ id: "bad2", content: { type: "text", body: "a" }, hidden: { s: false } }),
+  ].join("\n");
+  const parsed = parseItems(lines, task);
+  assert.ok(!parsed.warnings.some((w) => w.startsWith("ok0:")), "numeric 0 score is valid");
+  assert.ok(parsed.warnings.some((w) => /bad1: media src/.test(w)));
+  assert.ok(parsed.warnings.some((w) => /bad1: model '0' score '' is not a number/.test(w)));
+  assert.ok(parsed.warnings.some((w) => /bad2: model '0' score 'false' is not a number/.test(w)));
+});

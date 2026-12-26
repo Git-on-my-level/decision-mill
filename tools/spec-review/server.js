@@ -122,10 +122,18 @@ function resolveLocator(locator, roots) {
   const sp = splitLocator(locator, roots);
   if (sp.error) throw new HttpError(400, sp.error);
   const { scheme, rel, root } = sp;
-  if (!fs.existsSync(root)) throw new HttpError(404, `checkout for ${scheme}: not found at ${root} (set LOCATOR_ROOTS or REPO_ROOT)`);
-  const abs = path.resolve(root, rel);
-  if (abs !== root && !abs.startsWith(root + path.sep)) throw new HttpError(400, "locator escapes its root");
-  return { scheme, rel, abs, root };
+  const base = path.resolve(root);
+  if (!fs.existsSync(base)) throw new HttpError(404, `checkout for ${scheme}: not found at ${base} (set LOCATOR_ROOTS or REPO_ROOT)`);
+  const within = (dir, target) => {
+    const prefix = dir.endsWith(path.sep) ? dir : dir + path.sep;
+    return target === dir || target.startsWith(prefix);
+  };
+  const abs = path.resolve(base, rel);
+  if (!within(base, abs)) throw new HttpError(400, "locator escapes its root");
+  if (fs.existsSync(abs) && !within(fs.realpathSync(base), fs.realpathSync(abs))) {
+    throw new HttpError(400, "locator escapes its root");
+  }
+  return { scheme, rel, abs, root: base };
 }
 
 // Lazily-built, cached list of tracked paths per root, used only to suggest
@@ -393,7 +401,7 @@ const server = http.createServer(async (req, res) => {
           }
           def = sc.cfg.customDecisions ? sc.cfg.decisions.find((d) => d.id === decision) : null;
         }
-        const detail = body.decision_detail ? String(body.decision_detail).trim() : "";
+        const detail = body.decision_detail != null ? String(body.decision_detail).trim() : "";
         if (def && def.requires_detail && !detail) {
           return json(res, 400, { error: `'${def.label}' needs a decision_detail — say what should happen (requires_detail in ${def.source === "card" ? "the card's options" : SET_CONFIG_FILE})` });
         }
@@ -446,7 +454,7 @@ const server = http.createServer(async (req, res) => {
         if (mtr && (!Array.isArray(mtr.points) || !mtr.points.length || mtr.points.length > 4)) {
           return json(res, 400, { error: "metrics.points must be a list of 1-4 points" });
         }
-        if (mtr && mtr.points.some((pt) => !pt || typeof pt !== "object" || !pt.label || pt.value == null || pt.value === "")) {
+        if (mtr && mtr.points.some((pt) => !pt || typeof pt !== "object" || Array.isArray(pt) || !pt.label || pt.value == null || pt.value === "")) {
           return json(res, 400, { error: "every metrics point needs label and value" });
         }
         updated = updateItem(text, id, (meta) => {
@@ -458,7 +466,7 @@ const server = http.createServer(async (req, res) => {
         // GEN item so it stays last. Exists so concurrent proposer agents go
         // through this serialized write path instead of racing on raw files.
         const { items: existing } = parseSpec(text);
-        if (id !== String(body.id || id)) return json(res, 400, { error: "url id and body id disagree" });
+        if (body.id != null && id !== String(body.id)) return json(res, 400, { error: "url id and body id disagree" });
         if (existing.some((it) => it.id === id)) return json(res, 409, { error: `item ${id} already exists` });
         if (!NEW_ID_RE.test(id)) return json(res, 400, { error: "malformed id (want DIV|INV|FC|UNK|FEAT|DEC|GEN-<CAP>-<NNN>)" });
         if (!body.title || !body.meta || typeof body.meta !== "object" || Array.isArray(body.meta)) {

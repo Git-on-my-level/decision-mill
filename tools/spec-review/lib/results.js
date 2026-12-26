@@ -46,6 +46,7 @@ export function truthMap({ task, labels, reviewer, fill = false, standinName = n
   return truth;
 }
 
+const numOrNaN = (v) => (v == null || v === "" || typeof v === "boolean" ? NaN : Number(v));
 function confusion() { return {}; }
 function bump(m, a, b) { (m[a] ||= {}); m[a][b] = (m[a][b] || 0) + 1; }
 
@@ -57,7 +58,7 @@ export function positiveLabel(model, items) {
   if (!model.score_path || model.threshold == null || !model.verdict_path) return null;
   const counts = {};
   for (const it of items) {
-    const s = Number(getPath(it, model.score_path));
+    const s = numOrNaN(getPath(it, model.score_path));
     const v = getPath(it, model.verdict_path);
     if (!Number.isFinite(s) || v == null || s < model.threshold) continue;
     counts[v] = (counts[v] || 0) + 1;
@@ -71,7 +72,7 @@ export function positiveLabel(model, items) {
 export function modelVerdict(model, item, pos) {
   const v = getPath(item, model.verdict_path);
   if (v != null) return String(v);
-  const s = Number(getPath(item, model.score_path));
+  const s = numOrNaN(getPath(item, model.score_path));
   if (Number.isFinite(s) && model.threshold != null && pos) {
     if (s >= model.threshold) return pos;
     if (model.negative_label != null) return String(model.negative_label);
@@ -85,7 +86,7 @@ export function thresholdCurve(model, items, truth, pos) {
   for (const it of items) {
     const t = truth.get(it.id);
     if (!t || t.abstain) continue;
-    const s = Number(getPath(it, model.score_path));
+    const s = numOrNaN(getPath(it, model.score_path));
     if (!Number.isFinite(s)) continue;
     rows.push({ s, positive: t.label === pos, id: it.id });
   }
@@ -218,11 +219,11 @@ export function wavesResults({ task, items, labels, reviewer, waves }) {
   const status = waveStatus({ task, items, waves, labels, reviewer: who });
   const evaluation = evaluateStandin({ task, waves, human });
   const abstain = new Set(task.labels.filter(isAbstain).map((l) => l.id));
-  let fromStandin = 0, uncovered = 0;
+  let humanCount = 0, humanAbstained = 0, fromStandin = 0, uncovered = 0;
   const dist = { human: {}, standin: {} };
   for (const it of items) {
     const h = human.get(it.id);
-    if (h) { dist.human[h.label] = (dist.human[h.label] || 0) + 1; continue; }
+    if (h) { humanCount++; if (abstain.has(h.label)) humanAbstained++; dist.human[h.label] = (dist.human[h.label] || 0) + 1; continue; }
     const s = standin.get(it.id);
     if (s) { fromStandin++; dist.standin[s.label] = (dist.standin[s.label] || 0) + 1; } else uncovered++;
   }
@@ -235,7 +236,7 @@ export function wavesResults({ task, items, labels, reviewer, waves }) {
   });
   return {
     status, evaluation,
-    final: { items: items.length, human: human.size, humanAbstained: [...human.values()].filter((s) => abstain.has(s.label)).length, standin: fromStandin, uncovered, dist, models },
+    final: { items: items.length, human: humanCount, humanAbstained, standin: fromStandin, uncovered, dist, models },
   };
 }
 

@@ -31,20 +31,32 @@ export function runValidate({ specs = [], labels = [], locators = false, strict 
     if (specs.length > 1 || cfg.present) say(`specs ${dir}${cfg.present ? `  (${path.basename(cfg.file)}: ${cfg.customDecisions ? `decisions ${cfg.decisions.map((d) => d.id).join("/")}` : "default decisions"}${cfg.options.length ? `, options ${cfg.options.map((o) => o.id).join("/")}` : ""}${cfg.instructions ? ", instructions" : ""})` : ""}`);
     if (cfg.errors.length) { say(`FAIL ${path.basename(cfg.file)}`); for (const e of cfg.errors) { say(`  - ${e}`); error(path.basename(cfg.file), e); } }
     for (const w of cfg.warnings) { say(`  warn ${w}`); warn(path.basename(cfg.file), w); }
+    const withinDir = (base, target) => {
+      const prefix = base.endsWith(path.sep) ? base : base + path.sep;
+      return target === base || target.startsWith(prefix);
+    };
     if (locators) {
       for (const [k, r] of Object.entries(roots)) {
-        if (!fs.existsSync(r) && !missingRoots.has(r)) {
-          missingRoots.add(r);
-          const e = `checkout for ${k}: not found at ${r} (set LOCATOR_ROOTS="${k}=/path" or REPO_ROOT)`;
+        const base = path.resolve(r);
+        if (!fs.existsSync(base) && !missingRoots.has(base)) {
+          missingRoots.add(base);
+          const e = `checkout for ${k}: not found at ${base} (set LOCATOR_ROOTS="${k}=/path" or REPO_ROOT)`;
           say(`FAIL --locators: ${e}`); error("--locators", e);
         }
       }
     }
     const existsIn = (scheme, rel) => {
       const root = roots[scheme];
-      if (!root || !fs.existsSync(root) || !rel || rel.startsWith("/") || rel.split(/[\\/]/).includes("..")) return false;
-      const abs = path.resolve(root, rel);
-      return (abs === root || abs.startsWith(root + path.sep)) && fs.existsSync(abs);
+      if (!root || !rel || rel.startsWith("/") || rel.startsWith("\\") || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return false;
+      const base = path.resolve(root);
+      if (!fs.existsSync(base)) return false;
+      const abs = path.resolve(base, rel);
+      if (!withinDir(base, abs) || !fs.existsSync(abs)) return false;
+      try {
+        return withinDir(fs.realpathSync(base), fs.realpathSync(abs));
+      } catch {
+        return false;
+      }
     };
     const files = specFiles(dir);
     const parsed = files.map((f) => {
@@ -56,7 +68,7 @@ export function runValidate({ specs = [], labels = [], locators = false, strict 
       if (only && slug !== only) continue;
       checked.specs++;
       const errs = [...errors];
-      if (locators) errs.push(...checkLocators(items, (s, rel) => !fs.existsSync(roots[s] || "") || existsIn(s, rel), opts));
+      if (locators) errs.push(...checkLocators(items, (s, rel) => !roots[s] || !fs.existsSync(path.resolve(roots[s])) || existsIn(s, rel), opts));
       const warns = [...warnings, ...cross.get(slug)];
       if (errs.length) {
         say(`FAIL ${f}`);

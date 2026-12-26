@@ -81,7 +81,7 @@ export function readTaskLabels(taskDir) {
 
 // Validate one incoming row against the task. Returns { row } or { error }.
 export function buildRow(input, { task, itemIds, reviewer, source, now = new Date() }) {
-  if (!input || typeof input !== "object") return { error: "row must be an object" };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "row must be an object" };
   const itemId = input.item_id;
   if (typeof itemId !== "string" || !itemId) return { error: "item_id required" };
   if (itemIds && !itemIds.has(itemId)) return { error: `unknown item_id '${itemId}'` };
@@ -121,7 +121,7 @@ export function buildRow(input, { task, itemIds, reviewer, source, now = new Dat
   if (!hasLabel && row.fields == null && row.note == null) return { error: "row needs a label, fields or a note" };
   if (src === "model-standin") {
     if (input.confidence != null) {
-      const c = Number(input.confidence);
+      const c = input.confidence === "" || typeof input.confidence === "boolean" ? NaN : Number(input.confidence);
       if (!Number.isFinite(c) || c < 0 || c > 1) return { error: "confidence must be between 0 and 1" };
       row.confidence = c;
     }

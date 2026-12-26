@@ -44,6 +44,7 @@ export function isValidDecision(d, declared) {
 // Strip one trailing CR so a CRLF-saved spec file still parses. Byte offsets are
 // computed from the raw text, so writes stay surgical either way.
 const noCR = (s) => (s.endsWith("\r") ? s.slice(0, -1) : s);
+const isYamlMapping = (v) => v != null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !ArrayBuffer.isView(v);
 
 export function parseFrontmatter(text) {
   const open = /^---\r?\n/.exec(text);
@@ -53,8 +54,8 @@ export function parseFrontmatter(text) {
   if (!close) return { frontmatter: null, error: "unterminated frontmatter" };
   try {
     const fm = yaml.load(rest.slice(0, close.index));
-    if (fm != null && (typeof fm !== "object" || Array.isArray(fm))) return { frontmatter: null, error: "frontmatter must be a yaml mapping" };
-    return { frontmatter: fm || null };
+    if (fm != null && !isYamlMapping(fm)) return { frontmatter: null, error: "frontmatter must be a yaml mapping" };
+    return { frontmatter: fm ?? null };
   } catch (e) {
     return { frontmatter: null, error: `frontmatter yaml: ${e.message}` };
   }
@@ -107,16 +108,16 @@ export function parseSpec(text) {
     const fenceBodyEnd = offsets[fenceClose]; // start of closing ``` line
     let meta = null;
     try {
-      meta = yaml.load(text.slice(fenceBodyStart, fenceBodyEnd)) || {};
+      meta = yaml.load(text.slice(fenceBodyStart, fenceBodyEnd)) ?? {};
     } catch (e) {
       errors.push(`${id}: yaml parse error: ${e.message}`);
       continue;
     }
-    if (typeof meta !== "object" || Array.isArray(meta)) {
+    if (!isYamlMapping(meta)) {
       errors.push(`${id}: adjudication block must be a yaml mapping`);
       continue;
     }
-    if (meta.id && meta.id !== id) errors.push(`${id}: yaml id mismatch (${meta.id})`);
+    if (meta.id != null && meta.id !== id) errors.push(`${id}: yaml id mismatch (${meta.id})`);
 
     // Prose: from after fence close to next ### / ## heading (or EOF).
     let proseEnd = lines.length;
@@ -229,7 +230,7 @@ export function validateSpecText(text, slug, opts = {}) {
     }
     if (meta.evidence != null && !Array.isArray(meta.evidence)) errs.push(`${it.id}: evidence must be a list`);
     for (const ev of Array.isArray(meta.evidence) ? meta.evidence : []) {
-      if (!ev || typeof ev !== "object") { errs.push(`${it.id}: evidence entry must be a mapping`); continue; }
+      if (!isYamlMapping(ev)) { errs.push(`${it.id}: evidence entry must be a mapping`); continue; }
       const problem = locatorProblem(ev.locator, schemes);
       if (problem) errs.push(`${it.id}: ${problem}`);
       if (ev.lines != null && !LINES_RE.test(String(ev.lines))) {
@@ -240,7 +241,7 @@ export function validateSpecText(text, slug, opts = {}) {
     // required, and a malformed block must not block editing the item — warn only.
     if (meta.metrics != null) {
       const mx = meta.metrics;
-      if (typeof mx !== "object" || Array.isArray(mx)) {
+      if (!isYamlMapping(mx)) {
         warns.push(`${it.id}: metrics must be a mapping with as_of/source/points`);
       } else if (mx.points != null && !Array.isArray(mx.points)) {
         warns.push(`${it.id}: metrics.points must be a list`);
@@ -248,7 +249,7 @@ export function validateSpecText(text, slug, opts = {}) {
         const pts = Array.isArray(mx.points) ? mx.points : [];
         if (pts.length > 4) warns.push(`${it.id}: metrics has ${pts.length} points (keep to at most 4)`);
         for (const p of pts) {
-          if (!p || typeof p !== "object" || Array.isArray(p)) { warns.push(`${it.id}: metrics point must be a mapping`); continue; }
+          if (!isYamlMapping(p)) { warns.push(`${it.id}: metrics point must be a mapping`); continue; }
           if (!p.label) warns.push(`${it.id}: metrics point missing label`);
           if (p.value == null || p.value === "") warns.push(`${it.id}: metrics point '${p.label || "?"}' missing value`);
         }
@@ -258,7 +259,7 @@ export function validateSpecText(text, slug, opts = {}) {
     }
     if (meta.notes != null && !Array.isArray(meta.notes)) errs.push(`${it.id}: notes must be a list`);
     for (const n of Array.isArray(meta.notes) ? meta.notes : []) {
-      if (!n || typeof n !== "object" || typeof n.text !== "string") errs.push(`${it.id}: malformed note entry`);
+      if (!isYamlMapping(n) || typeof n.text !== "string") errs.push(`${it.id}: malformed note entry`);
     }
     warns.push(...decisionWarnings(it, { declared, decisions: eff && eff.own ? eff.options : opts.decisions || null }));
   }
@@ -273,7 +274,7 @@ export function decisionWarnings(it, { declared = new Set(), decisions = null } 
   const out = [];
   const d = it.meta.decision;
   if (d == null) return out;
-  const detail = String(it.meta.decision_detail || "").trim();
+  const detail = String(it.meta.decision_detail ?? "").trim();
   // A bare `change` is unreadable once only the decision survives: every change
   // needs a decision_detail with a disambiguating prefix. `toss` is the legacy
   // spelling — unless the set declares `toss` as its own id.
