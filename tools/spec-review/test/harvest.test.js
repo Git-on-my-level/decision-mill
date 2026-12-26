@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { TOOL } from "./helpers.js";
 import { harvest, sessionFiles } from "../harvest.js";
 
 test("harvest copies matching tool results verbatim, including spilled files", () => {
@@ -27,4 +29,25 @@ test("harvest copies matching tool results verbatim, including spilled files", (
   assert.deepEqual(rows[0].result, { conversations: [{ id: "c1" }] });
   assert.deepEqual(rows[1].result, { conversations: [{ id: "c2" }] }, "spilled result is read from disk");
   assert.deepEqual(rows[1].input, { ids: ["c2"] });
+});
+
+test("harvest handles /g regexes without skipping calls, and CLI validates --tool regex via relative path", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harvest-g-"));
+  try {
+    const lines = [
+      { message: { content: [{ type: "tool_use", id: "t1", name: "mcp__fetch", input: { n: 1 } }] } },
+      { message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "one" }] } },
+      { message: { content: [{ type: "tool_use", id: "t2", name: "mcp__fetch", input: { n: 2 } }] } },
+      { message: { content: [{ type: "tool_result", tool_use_id: "t2", content: "two" }] } },
+    ];
+    const file = path.join(dir, "s.jsonl");
+    fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    assert.equal(harvest([file], /mcp__fetch/g).length, 2);
+    const ok = spawnSync(process.execPath, ["harvest.js", "--tool", "mcp__fetch", file], { cwd: TOOL, encoding: "utf8" });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(ok.stdout.trim().split("\n").length, 2);
+    const bad = spawnSync(process.execPath, ["harvest.js", "--tool", "[", file], { cwd: TOOL, encoding: "utf8" });
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /invalid --tool regex/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

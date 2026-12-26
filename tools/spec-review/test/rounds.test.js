@@ -56,3 +56,12 @@ test("current round resumes at the first round with an unlabeled item", () => {
 test("items without a stratum still get ordered", () => {
   assert.equal(orderItems([{ id: "a" }, { id: "b" }], { seed: "s" }).length, 2);
 });
+
+test("non-positive or non-integer round_size falls back safely instead of looping", () => {
+  const items = mk({ a: 5 });
+  for (const bad of [0, -3, 1.5, NaN]) {
+    const r = buildRounds(items, { id: "t", round_size: bad });
+    assert.equal(r.length, 1);
+    assert.equal(r[0].ids.length, 5);
+  }
+});

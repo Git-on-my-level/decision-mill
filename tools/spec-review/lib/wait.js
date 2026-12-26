@@ -113,7 +113,7 @@ export async function waitLoop({ buildUrl, totalS, perRequestS = 300, fetchImpl 
     last = body;
     if (body.status === "satisfied") return { code: 0, body };
     if (body.status !== "timeout") return { code: 1, httpStatus: res.status, body, message: `unexpected response status '${body.status}'` };
-    since = body.etag || since;
+    since = body.since || body.etag || since;
     extra = body.baseline || extra;
     if (onProgress) onProgress(body);
     if (Date.now() >= deadline) return { code: 2, body, message: "timed out" };

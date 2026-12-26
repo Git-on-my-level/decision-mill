@@ -199,3 +199,7 @@ test("the bundled variants demo loads with balanced letters", () => {
   assert.deepEqual(t.warnings, []);
   for (const it of t.items) assert.equal(new Set(Object.values(it.hidden.letters)).size, 3);
 });
+
+test("comment-logic: locateQuote ignores negative start offsets", () => {
+  assert.deepEqual(CL.locateQuote("abc def abc", "abc", -3), { start: 0, end: 3 });
+});

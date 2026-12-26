@@ -80,3 +80,17 @@ test("concurrent appends never interleave or drop rows", async () => {
   assert.equal(reviewers.me.states.size, N);
   assert.equal(reviewers.me.states.get("x0").label, "noise", "within one batch, the later row wins");
 });
+
+test("buildRow enforces stand-in confidence in [0, 1]; appendRows ignores empty batches", async () => {
+  const ctx = { task, itemIds: new Set(["a"]), reviewer: "bot", source: "model-standin" };
+  assert.equal(buildRow({ item_id: "a", label: "keep", confidence: 0 }, ctx).row.confidence, 0);
+  assert.equal(buildRow({ item_id: "a", label: "keep", confidence: 1 }, ctx).row.confidence, 1);
+  assert.match(buildRow({ item_id: "a", label: "keep", confidence: -0.1 }, ctx).error, /confidence/);
+  assert.match(buildRow({ item_id: "a", label: "keep", confidence: 1.5 }, ctx).error, /confidence/);
+  assert.match(buildRow({ item_id: "a", label: "keep", confidence: "high" }, ctx).error, /confidence/);
+  const dir = tmpdir();
+  const f = reviewerFile(dir, "empty");
+  await appendRows(f, []);
+  assert.equal(fs.existsSync(f), false, "empty batch writes nothing");
+  fs.rmSync(dir, { recursive: true, force: true });
+});

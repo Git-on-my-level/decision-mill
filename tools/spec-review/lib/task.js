@@ -114,7 +114,7 @@ export function normalizeTask(raw, dirName) {
     if (!FIELD_TYPES.has(type)) { errors.push(`field '${f.id}': unknown type '${type}' (want checkbox|choice|text)`); continue; }
     const out = { ...f, id: String(f.id), type, label: f.label ? String(f.label) : String(f.id), key: f.key != null ? String(f.key).toLowerCase() : null };
     if (type === "choice") {
-      out.options = (Array.isArray(f.options) ? f.options : []).map((o) => (typeof o === "object" ? { id: String(o.id), label: String(o.label || o.id) } : { id: String(o), label: String(o) }));
+      out.options = (Array.isArray(f.options) ? f.options : []).filter((o) => o != null).map((o) => (typeof o === "object" ? { id: String(o.id ?? ""), label: String(o.label || o.id || "") } : { id: String(o), label: String(o) })).filter((o) => o.id);
       if (!out.options.length) errors.push(`field '${out.id}': choice needs options`);
     }
     if (out.key) {

@@ -18,14 +18,10 @@ import { evaluateStandin, humanStatesOf, standinStatesOf, waveReviewer, waveStat
 // most recent model-standin label and are marked filled.
 export function truthMap({ task, labels, reviewer, fill = false, standinName = null }) {
   const abstainIds = new Set(task.labels.filter(isAbstain).map((l) => l.id));
-  const humans = [], standins = [];
-  for (const [name, r] of Object.entries(labels.reviewers || {})) {
-    const entry = { name, states: r.states };
-    // A file's rows can mix sources in principle; classify per state below.
-    humans.push(entry); standins.push(entry);
-  }
+  // A file's rows can mix sources in principle; classify per state below.
+  const entries = Object.entries(labels.reviewers || {}).map(([name, r]) => ({ name, states: r.states }));
   const truth = new Map();
-  const pickLatest = (entries, source, onlyName) => {
+  const pickLatest = (source, onlyName) => {
     const best = new Map();
     for (const { name, states } of entries) {
       if (onlyName && name !== onlyName) continue;
@@ -38,10 +34,10 @@ export function truthMap({ task, labels, reviewer, fill = false, standinName = n
     return best;
   };
   const reviewerHas = reviewer && labels.reviewers?.[reviewer];
-  const human = pickLatest(humans, "human", reviewerHas ? reviewer : null);
+  const human = pickLatest("human", reviewerHas ? reviewer : null);
   for (const [id, s] of human) truth.set(id, { label: s.label, abstain: abstainIds.has(s.label), filled: false, by: s.by, state: s });
   if (fill) {
-    const standin = pickLatest(standins, "model-standin", standinName);
+    const standin = pickLatest("model-standin", standinName);
     for (const [id, s] of standin) {
       if (truth.has(id)) continue;
       truth.set(id, { label: s.label, abstain: abstainIds.has(s.label), filled: true, by: s.by, state: s });
@@ -94,8 +90,12 @@ export function thresholdCurve(model, items, truth, pos) {
     rows.push({ s, positive: t.label === pos, id: it.id });
   }
   if (!rows.length || !pos) return null;
-  const min = Math.min(...rows.map((r) => r.s));
-  const max = Math.max(...rows.map((r) => r.s));
+  let min = Infinity, max = -Infinity, maxNeg = -Infinity;
+  for (const r of rows) {
+    if (r.s < min) min = r.s;
+    if (r.s > max) max = r.s;
+    if (!r.positive && r.s > maxNeg) maxNeg = r.s;
+  }
   const unit = min >= 0 && max <= 1;
   const lo = unit ? 0 : min, hi = unit ? 1 : max;
   const nb = 10;
@@ -121,7 +121,6 @@ export function thresholdCurve(model, items, truth, pos) {
   // Safest threshold: the lowest one that flags no item the reviewer labeled
   // otherwise. Shown because "how much can we catch without losing anything you
   // care about" is the usual decision.
-  const maxNeg = Math.max(-Infinity, ...rows.filter((r) => !r.positive).map((r) => r.s));
   const safest = sweep.find((r) => r.threshold > maxNeg) || null;
   return { positive_label: pos, n: rows.length, positives: totalPos, unit, bins, sweep, safest };
 }
@@ -160,10 +159,10 @@ export function computeResults({ task, items, labels, reviewer = null, fill = fa
     items: items.length,
     humanLabeled: human.length,
     humanAbstained: human.filter((t) => t.abstain).length,
-    filled: [...truth.values()].filter((t) => t.filled).length,
+    filled: [...truth.values()].filter((t) => t.filled && byId.has(t.state.item_id)).length,
     labelDist: {},
   };
-  for (const t of truth.values()) if (!t.filled) counts.labelDist[t.label] = (counts.labelDist[t.label] || 0) + 1;
+  for (const t of human) counts.labelDist[t.label] = (counts.labelDist[t.label] || 0) + 1;
 
   const humanIds = new Set(human.map((t) => t.state.item_id));
   const rounds = task.waves && waves ? waves.map((w) => ({ n: w.wave, ids: w.ids })) : buildRounds(items, task);

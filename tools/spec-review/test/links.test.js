@@ -10,7 +10,7 @@ import { TOOL, copyExamples, startServer } from "./helpers.js";
 import { parseItems, loadTask, normalizeTask } from "../lib/task.js";
 import { proposalProblems, proposalText } from "../lib/proposal.js";
 import { itemBlock, buildBrief } from "../lib/brief.js";
-import { httpUrl } from "../lib/url.js";
+import { httpUrl, shown } from "../lib/url.js";
 
 // The browser twin, run as the plain script it is (no DOM needed to load it).
 const ctx = { URL };
@@ -116,4 +116,10 @@ test("server: blind mode serves item and evidence urls; search ignores them", as
     await srv.stop();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("shown handles undefined and truncates long values cleanly", () => {
+  assert.equal(shown(undefined), "undefined");
+  assert.equal(shown("a".repeat(80)).length, 58);
+  assert.ok(shown("a".repeat(80)).endsWith("…"));
 });

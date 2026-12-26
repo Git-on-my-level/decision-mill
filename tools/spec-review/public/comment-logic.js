@@ -66,7 +66,7 @@ function locateQuote(text, quote, start) {
   const t = String(text ?? ""), q = String(quote ?? "");
   if (!q) return null;
   const s = Number(start);
-  if (Number.isInteger(s) && t.slice(s, s + q.length) === q) return { start: s, end: s + q.length };
+  if (Number.isInteger(s) && s >= 0 && t.slice(s, s + q.length) === q) return { start: s, end: s + q.length };
   let best = null;
   for (let i = t.indexOf(q); i !== -1; i = t.indexOf(q, i + 1)) {
     if (best == null || Math.abs(i - s) < Math.abs(best - s)) best = i;

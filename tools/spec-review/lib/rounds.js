@@ -34,7 +34,7 @@ export function orderItems(items, { seed = "", stratify = "balanced" } = {}) {
     groups.get(s).push(it);
   }
   const keys = [...groups.keys()].sort();
-  for (const k of keys) groups.get(k).sort((a, b) => hash32(`${seed}|${a.id}`) - hash32(`${seed}|${b.id}`) || (a.id < b.id ? -1 : 1));
+  for (const k of keys) groups.get(k).sort((a, b) => hash32(`${seed}|${a.id}`) - hash32(`${seed}|${b.id}`) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   // Rotate the starting stratum by seed so two tasks over the same strata do not
   // always open on the alphabetically first one.
   const start = keys.length ? hash32(seed) % keys.length : 0;
@@ -68,7 +68,7 @@ export function orderItems(items, { seed = "", stratify = "balanced" } = {}) {
 
 // -> [{ n: 1-based, ids: [...], pinned: bool, strata: {stratum: count} }]
 export function buildRounds(items, task) {
-  const size = task.round_size || 40;
+  const size = Number.isInteger(task.round_size) && task.round_size > 0 ? task.round_size : 40;
   const pinned = new Map();
   const free = [];
   for (const it of items) {

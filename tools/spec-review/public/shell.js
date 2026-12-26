@@ -199,7 +199,7 @@ function showView(mode) {
 }
 
 async function route() {
-  let parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  let parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
   // #/w/<ws>/… : the workspace prefix. On its own it filters the home screen and
   // sidebar; in front of a task or spec it is context only (ids are global).
   if (parts[0] === "w" && parts[1]) {

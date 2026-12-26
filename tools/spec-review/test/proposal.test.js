@@ -182,3 +182,12 @@ test("server: the bundled proposal demo validates, serves blind, and is searchab
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("proposalText tolerates malformed non-object fields and facts", () => {
+  const t = proposalText({
+    change: { fields: [null, "bad", { name: "Title", before: "A", after: "B" }] },
+    evidence: [{ title: "Note", facts: [null, 42, { name: "Owner", value: "Sam" }] }],
+  });
+  assert.match(t, /Title: A → B/);
+  assert.match(t, /Owner: Sam/);
+});

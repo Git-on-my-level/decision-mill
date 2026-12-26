@@ -16,6 +16,7 @@
 // output is a pure function of the inputs, so a builder can rebuild items.jsonl from it.
 import fs from "node:fs";
 import path from "node:path";
+import url from "node:url";
 
 export function sessionFiles(inputs) {
   const out = [];
@@ -23,7 +24,10 @@ export function sessionFiles(inputs) {
     let st;
     try { st = fs.statSync(p); } catch { return; }
     if (st.isFile()) { if (p.endsWith(".jsonl")) out.push(p); return; }
-    for (const name of fs.readdirSync(p).sort()) if (name !== "tool-results") walk(path.join(p, name));
+    if (!st.isDirectory()) return;
+    let names = [];
+    try { names = fs.readdirSync(p).sort(); } catch { return; }
+    for (const name of names) if (name !== "tool-results") walk(path.join(p, name));
   };
   for (const p of inputs) walk(p);
   return [...new Set(out)];
@@ -48,7 +52,10 @@ export function harvest(files, toolRe) {
       const parts = rec?.message?.content;
       if (!Array.isArray(parts)) continue;
       for (const part of parts) {
-        if (part?.type === "tool_use" && toolRe.test(part.name || "")) calls.set(part.id, { tool: part.name, input: part.input });
+        if (part?.type === "tool_use") {
+          toolRe.lastIndex = 0;
+          if (toolRe.test(part.name || "")) calls.set(part.id, { tool: part.name, input: part.input });
+        }
         if (part?.type !== "tool_result" || !calls.has(part.tool_use_id)) continue;
         let text = resultText(part.content);
         const spill = text.match(SPILL);
@@ -63,16 +70,19 @@ export function harvest(files, toolRe) {
   return rows;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(url.fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   const i = args.indexOf("--tool");
   if (i < 0 || !args[i + 1] || args.length < 3) {
     console.error("usage: node harvest.js --tool <regex> <session.jsonl|dir>... > raw.jsonl");
     process.exit(2);
   }
-  const re = new RegExp(args[i + 1]);
+  let re;
+  try { re = new RegExp(args[i + 1]); }
+  catch (e) { console.error(`harvest.js: invalid --tool regex: ${e.message}`); process.exit(2); }
   const inputs = args.filter((_, j) => j !== i && j !== i + 1);
-  const rows = harvest(sessionFiles(inputs), re);
+  const files = sessionFiles(inputs);
+  const rows = harvest(files, re);
   for (const r of rows) process.stdout.write(JSON.stringify(r) + "\n");
-  console.error(`harvested ${rows.length} tool result(s) from ${sessionFiles(inputs).length} session file(s)`);
+  console.error(`harvested ${rows.length} tool result(s) from ${files.length} session file(s)`);
 }

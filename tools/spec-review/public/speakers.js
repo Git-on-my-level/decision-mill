@@ -278,7 +278,7 @@ window.Speakers = (() => {
         $(".sp-turn .sp-mini")?.remove();
         const mini = el("div", { class: "sp-mini" });
         cast().concat(["noise", "unsure"]).forEach((l) => mini.append(btn({ class: `sp-mini-b${t.label === l ? " on" : ""}`, style: `--c:${color(l)}`,
-          onclick: async () => { for (const s of t.segs) await postJSON(`${base()}/label`, { item_id: s.id, label: l, scope: "segment", source: "human" }).then((r) => remember([r.row])); await reload(); render(); Shell.refreshNav(); } }, labelText(l))));
+          onclick: () => (async () => { for (const s of t.segs) await postJSON(`${base()}/label`, { item_id: s.id, label: l, scope: "segment", source: "human" }).then((r) => remember([r.row])); await reload(); render(); Shell.refreshNav(); })().catch(fail) }, labelText(l))));
         turn.querySelector(".sp-turn-head").after(mini);
       });
       box.append(turn);
@@ -335,6 +335,7 @@ window.Speakers = (() => {
     const body = el("div", { class: "sp-body" });
     frame(body);
     if (tab === "results") renderResults(body);
+    else if (!conv()) body.append(el("div", { class: "empty" }, "No conversations in this speaker task."));
     else if (tab === "transcript") renderTranscript(body);
     else if (tab === "audit") renderAudit(body);
     else renderLabel(body);
@@ -342,6 +343,7 @@ window.Speakers = (() => {
 
   return {
     async open(id, t, sub, itemId) {
+      if (taskId !== id) resultsOk = false;
       taskId = id; task = t; tab = sub === "items" ? "label" : sub || "label";
       await reload();
       convId = pref(`conv:${taskId}`, data.conversations[0]?.id);

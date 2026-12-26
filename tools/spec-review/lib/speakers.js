@@ -1,12 +1,12 @@
 // Speaker truth and embedding suggestions. No model outputs enter the labeling view.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hash32 } from './rounds.js';
 import { wilson } from './stats.js';
 export const isPerson = label => Boolean(label && !['mixed', 'noise', 'unsure'].includes(label));
 export function speakerStates(labels, reviewer) {
   const out = new Map();
-  for (const [name, r] of Object.entries(labels.reviewers)) {
+  for (const [name, r] of Object.entries(labels?.reviewers || {})) {
     if (reviewer && name !== reviewer) continue;
     for (const [id, s] of r.states) if (s.source !== 'model-standin' && (!out.has(id) || (s.at || '') >= (out.get(id).at || ''))) out.set(id, s);
   }
@@ -51,7 +51,9 @@ export function progress(c, states) {
 }
 export function auditSample(c, n = 15) {
   // Stable pseudorandom sample: reload cannot cherry-pick a different audit.
-  return [...c.segments].sort((a,b) => hash32(c.id+a.id)-hash32(c.id+b.id)).slice(0,n);
+  // Keep code-point iteration (for...of) so existing audit samples on Unicode IDs stay stable.
+  const hash = id => { let h=2166136261; for (const x of id) h=Math.imul(h^x.charCodeAt(0),16777619); return h>>>0; };
+  return [...c.segments].sort((a,b) => hash(c.id+a.id)-hash(c.id+b.id)).slice(0,n);
 }
 // Maximum-weight bipartite matching (Hungarian); padded square handles extra speakers.
 function assignment(matrix) {
@@ -82,7 +84,7 @@ export function speakerResults(t, labels, reviewer) {
   try { systems=JSON.parse(fs.readFileSync(path.join(t.dir,'hidden/systems.json'),'utf8')); } catch(e) { if(e.code!=='ENOENT')throw e; }
   for(const c of t.conversations) {
     const words=c.words.map(()=>null);
-    for(const s of c.segments){const label=segmentLabel(s,states);if(isPerson(label))for(let w=s.w0;w<s.w1;w++)words[w]=label;}
+    for(const s of c.segments){const label=segmentLabel(s,states);if(isPerson(label))for(let w=Math.max(0,s.w0);w<Math.min(c.words.length,s.w1);w++)words[w]=label;}
     truth[c.id]=words;
     const audits=auditSample(c,t.task.audit?.per_conversation ?? 15).map(s=>states.get(`audit:${s.id}`)).filter(s=>isPerson(s?.label)&&isPerson(s.audit_group_label));
     const agree=audits.filter(s=>s.label===s.audit_group_label).length;
@@ -92,6 +94,6 @@ export function speakerResults(t, labels, reviewer) {
 }
 export function exportTruth(dir, result) {
   fs.mkdirSync(path.join(dir,'build'),{recursive:true});
-  const file=path.join(dir,'build/truth.json'),tmp=file+'.tmp';
+  const file=path.join(dir,'build/truth.json'),tmp=`${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp,JSON.stringify(result.truth,null,2)+'\n');fs.renameSync(tmp,file);
 }

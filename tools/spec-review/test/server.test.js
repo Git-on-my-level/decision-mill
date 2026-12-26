@@ -147,3 +147,29 @@ test("home and search cover both modes; client URLs are relative", async () => {
     assert.doesNotMatch(js, /(fetch|api|postJSON)\(\s*[`"']\/api/, `${f} uses only relative API URLs`);
   }
 });
+
+test("HTTP error handling: bad JSON shapes, oversized body, bad percent-encoding, metrics zero, invalid confidence", async () => {
+  // Non-object JSON bodies return 400 (never 500).
+  for (const raw of ["null", "[]", '"hello"']) {
+    const res = await fetch(`${srv.base}/api/task/demo-task/label`, { method: "POST", headers: { "content-type": "application/json" }, body: raw });
+    assert.equal(res.status, 400, `body ${raw}`);
+  }
+  // Oversized body returns 413 (not 500).
+  const big = await fetch(`${srv.base}/api/task/demo-task/label`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pad: "x".repeat(1_050_000) }) });
+  assert.equal(big.status, 413);
+  // Malformed percent-encoding returns 400 (not 500).
+  assert.equal((await srv.get("/api/task/%ZZ")).status, 400);
+  assert.equal((await srv.get("/api/task/demo-task/item/%ZZ")).status, 400);
+  // Metrics point with numeric 0 is valid (matches parser.js).
+  const m0 = await srv.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "metrics", metrics: { as_of: "2026-10-01", source: "ci", points: [{ label: "errors", value: 0 }] } });
+  assert.equal(m0.status, 200, JSON.stringify(m0.body));
+  assert.equal(m0.body.item.meta.metrics.points[0].value, 0);
+  await srv.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "metrics", metrics: null });
+  // append-item rejects array meta and non-array notes with 400.
+  assert.equal((await srv.post("/api/spec/todo-lists/item/DEC-TODO-099", { action: "append-item", title: "x", meta: [] })).status, 400);
+  assert.equal((await srv.post("/api/spec/todo-lists/item/DEC-TODO-099", { action: "append-item", title: "x", meta: { kind: "decision", notes: "bad" } })).status, 400);
+  // Stand-in batch rejects invalid confidence.
+  const badConf = await srv.post("/api/task/demo-task/labels", { reviewer: "opus", labels: [{ item_id: "conv-001", label: "keep", confidence: 2 }] });
+  assert.equal(badConf.status, 400);
+  assert.match(badConf.body.error, /confidence/);
+});

@@ -232,3 +232,32 @@ test("a pending note is reported only while items are empty, and warns once item
   assert.match(v.stdout, /warn task stale-pending: pending note set but items present — remove it from task\.yaml/);
   assert.doesNotMatch(v.stdout, /warn task still-pending/);
 });
+
+test("waitLoop chains body.since across polls so until=commented does not false-fire", async () => {
+  const urls = [];
+  const replies = [
+    { status: "timeout", etag: "task-etag", since: "comments-etag" },
+    { status: "satisfied", etag: "task-etag-2", since: "comments-etag" },
+  ];
+  const r = await waitLoop({
+    totalS: 60,
+    fetchImpl: async (u) => { urls.push(u); return { ok: true, status: 200, json: async () => replies.shift() }; },
+    buildUrl: ({ since }) => `x?since=${since}`,
+  });
+  assert.equal(r.code, 0);
+  assert.deepEqual(urls, ["x?since=null", "x?since=comments-etag"]);
+  // End-to-end: two short long-polls on until=commented with no new comment must time out, not false-satisfy.
+  let polls = 0;
+  const noComment = await waitLoop({
+    totalS: 0.7,
+    perRequestS: 0.2,
+    buildUrl: ({ since, timeout }) => {
+      polls++;
+      const q = new URLSearchParams({ until: "commented", timeout: String(timeout) });
+      if (since) q.set("since", since);
+      return `${srv.base}/api/task/demo-task/wait?${q}`;
+    },
+  });
+  assert.equal(noComment.code, 2, "must time out when no comment arrives");
+  assert.ok(polls >= 2, `expected multiple chained polls, got ${polls}`);
+});
