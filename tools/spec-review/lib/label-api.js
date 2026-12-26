@@ -31,14 +31,14 @@ import { buildRounds, currentRound } from "./rounds.js";
 import { computeResults, positiveLabel, modelVerdict } from "./results.js";
 import { readWaves, nextWave, waveStatus, waveReviewer, humanStatesOf } from "./waves.js";
 import { parseUntil, requestTimeout, longPoll, etagOf } from "./wait.js";
-import { readTaskComments, liveComments, publicComment, buildCommentRow, appendComment, commentSummary, commentsDir } from "./comments.js";
+import { readTaskComments, liveComments, publicComment, buildCommentRow, appendComment, commentSummary } from "./comments.js";
 import { lastActivity, createdAt, isStale, evaluateEnough, estimateMinutes, archiveTask, restoreTask, rootWorkspace } from "./lifecycle.js";
 
 // Task cache keyed by the mtimes of task.yaml and items.jsonl, so editing either
 // file is picked up on the next request without a restart.
 const cache = new Map();
 function stamp(dir) {
-  const st = (f) => { try { const s = fs.statSync(path.join(dir, f)); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
+  const st = (f) => { try { const s = fs.statSync(path.join(dir, f)); return `${s.ino}:${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
   return `${st("task.yaml")}|${st("items.jsonl")}|${st("conversations.json")}`;
 }
 export function getTask(entry) {
@@ -134,6 +134,9 @@ export function taskSummaries(roots, reviewer, ctx = {}) {
 // reviewer with the most human labels (as in waves mode), because an agent's
 // request carries no reviewer identity of its own.
 export function labelWaitState(entry, want) {
+  if (!fs.existsSync(path.join(entry.dir, "task.yaml"))) {
+    throw Object.assign(new Error(`task '${entry.id}' no longer exists`), { code: 404 });
+  }
   const t = getTask(entry);
   const labels = readTaskLabels(entry.dir);
   const who = want ? safeReviewer(want) : waveReviewer(t.task.waves, labels, null);
@@ -141,16 +144,23 @@ export function labelWaitState(entry, want) {
   const { rounds, waves } = roundsFor(entry, t);
   const ws = waves ? waveStatus({ task: t.task, items: t.items, waves, labels, reviewer: who }) : null;
   const cur = currentRound(rounds, human);
-  // Label rows only ever append, so file sizes are a faithful change signal.
-  const files = [];
-  for (const sub of ["labels", "waves", "comments"]) {
+  // Ignore temp files (e.g. wave-N.json.*.tmp) so atomic writes do not cause spurious etag churn.
+  const files = [], cfiles = [];
+  for (const [sub, ext] of [["labels", ".jsonl"], ["waves", ".json"], ["comments", ".jsonl"]]) {
     const d = path.join(entry.dir, sub);
-    if (!fs.existsSync(d)) continue;
-    for (const f of fs.readdirSync(d).sort()) { try { files.push(`${sub}/${f}:${fs.statSync(path.join(d, f)).size}`); } catch { /* raced */ } }
+    let names;
+    try { names = fs.readdirSync(d).sort(); } catch (e) { if (e.code === "ENOENT") continue; throw e; }
+    for (const f of names) {
+      if (!f.endsWith(ext)) continue;
+      try {
+        const st = fs.statSync(path.join(d, f));
+        const sig = `${f}:${st.ino}:${st.mtimeMs}:${st.size}`;
+        files.push(`${sub}/${sig}`);
+        if (sub === "comments") cfiles.push(sig);
+      } catch { /* raced */ }
+    }
   }
   const labeled = t.items.filter((it) => human.has(it.id)).length;
-  const cdir = commentsDir(entry.dir);
-  const cfiles = fs.existsSync(cdir) ? fs.readdirSync(cdir).sort().map((f) => { try { return `${f}:${fs.statSync(path.join(cdir, f)).size}`; } catch { return f; } }) : [];
   return {
     task: entry.id, kind: t.task.kind || "label", reviewer: who, items: t.items.length, labeled,
     comments: liveComments(readTaskComments(entry.dir)).length, commentsEtag: etagOf(cfiles.join("|")),
@@ -230,7 +240,8 @@ function viewItem(t, it, labeledByMe) {
     out.reveal = t.task.models.map((m) => {
       const pos = positiveLabel(m, t.items);
       const score = getPath(it, m.score_path);
-      return { model: m.id, verdict: modelVerdict(m, it, pos), score: score == null ? null : Number(score), threshold: m.threshold };
+      const scoreNum = typeof score === "number" ? score : typeof score === "string" && score.trim() !== "" ? Number(score) : NaN;
+      return { model: m.id, verdict: modelVerdict(m, it, pos), score: Number.isFinite(scoreNum) ? scoreNum : null, threshold: m.threshold };
     });
   }
   out.blinded = blindNow;
@@ -245,9 +256,11 @@ function serveMedia(req, res, t, src, json) {
   const mediaRoot = path.resolve(t.dir, "media");
   const abs = path.resolve(t.dir, rel);
   if (!abs.startsWith(mediaRoot + path.sep)) return json(res, 400, { error: "media must live under the task's media/ directory" });
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return json(res, 404, { error: "media not found" });
+  let stat;
+  try { stat = fs.statSync(abs); } catch (e) { if (e.code === "ENOENT") return json(res, 404, { error: "media not found" }); throw e; }
+  if (!stat.isFile()) return json(res, 404, { error: "media not found" });
   if (!fs.realpathSync(abs).startsWith(fs.realpathSync(mediaRoot) + path.sep)) return json(res, 400, { error: "bad media path" });
-  const size = fs.statSync(abs).size;
+  const size = stat.size;
   const TYPES = { ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".webm": "audio/webm", ".aac": "audio/aac", ".flac": "audio/flac",
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".mp4": "video/mp4" };
   const type = TYPES[path.extname(abs).toLowerCase()] || "application/octet-stream";
@@ -290,8 +303,11 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     if (timeoutS == null) throw new HttpError(400, "timeout must be seconds (or 90s, 5m)");
     const base = { since: u.searchParams.get("since") || null, round: u.searchParams.get("round") || null };
     const want = u.searchParams.get("reviewer");
+    const taskName = entry.id;
     return longPoll(req, res, json, { timeoutS, check: () => {
-      const st = labelWaitState(entry, want);
+      const live = discoverTasks(roots).find((e) => e.id === taskName);
+      if (!live) return { error: `task '${taskName}' no longer exists`, code: 404 };
+      const st = labelWaitState(live, want);
       const r = labelCondition(st, cond, base);
       if (r.error) return { error: r.error, code: 409 };
       return { done: r.done, body: { until, ...st, since: base.since, baseline: { round: base.round } } };
@@ -328,7 +344,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     if (req.method === "POST") {
       const body = await readBody(req);
       const ids = body.ids;
-      if (!Array.isArray(ids) || !ids.length || !ids.every(id => picks[id])) return json(res, 409, { error: "suggestions changed; refresh the preview" });
+      if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === "string" && Object.hasOwn(picks, id))) return json(res, 409, { error: "suggestions changed; refresh the preview" });
       const itemIds = new Set(t.byId.keys());
       const rows = [];
       for (const id of new Set(ids)) {
@@ -434,7 +450,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
   if ((sub === "label" || sub === "undo") && req.method === "POST") {
     const body = await readBody(req);
     const standin = body.source === "model-standin";
-    if (standin && !body.reviewer) return json(res, 400, { error: "model-standin rows need a reviewer name (e.g. \"opus-standin\")" });
+    if (standin && (typeof body.reviewer !== "string" || !body.reviewer.trim())) return json(res, 400, { error: "model-standin rows need a reviewer name (e.g. \"opus-standin\")" });
     const who = standin ? String(body.reviewer) : reviewer;
     if (!standin && body.reviewer && safeReviewer(body.reviewer) !== safeReviewer(reviewer)) {
       return json(res, 400, { error: "human labels are attributed to the request's reviewer; omit reviewer" });
@@ -460,7 +476,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     // Agent batch write. Always model-standin: a human label comes from a human
     // clicking, never from an API call that claims to be one.
     const body = await readBody(req);
-    if (!body.reviewer) return json(res, 400, { error: "reviewer required (e.g. \"opus-standin\")" });
+    if (typeof body.reviewer !== "string" || !body.reviewer.trim()) return json(res, 400, { error: "reviewer required (e.g. \"opus-standin\")" });
     if (body.source && body.source !== "model-standin") return json(res, 400, { error: "batch writes are model-standin only" });
     if (!Array.isArray(body.labels) || !body.labels.length) return json(res, 400, { error: "labels must be a non-empty list" });
     if (body.labels.length > 5000) return json(res, 413, { error: "at most 5000 rows per batch" });

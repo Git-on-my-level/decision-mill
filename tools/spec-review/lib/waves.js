@@ -27,7 +27,9 @@ import { wilson } from "./stats.js";
 import { safeReviewer } from "./labelstore.js";
 
 export const WAVE_STRATEGIES = new Set(["stratified", "proportional", "random"]);
-const numOrNaN = (v) => (v == null || v === "" || typeof v === "boolean" ? NaN : Number(v));
+const numOrNaN = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+const isMap = (v) => v != null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !ArrayBuffer.isView(v);
+const validAccept = (v) => { const n = v == null ? 0.85 : numOrNaN(v); return n > 0 && n <= 1 ? n : 0.85; };
 
 // ---------- config ----------
 
@@ -35,20 +37,20 @@ const numOrNaN = (v) => (v == null || v === "" || typeof v === "boolean" ? NaN :
 export function normalizeWaves(raw, taskId, errors, warnings) {
   if (raw == null || raw === false) return null;
   const w = raw === true ? {} : raw;
-  if (typeof w !== "object" || Array.isArray(w)) { errors.push("waves must be a mapping (or true for defaults)"); return null; }
+  if (!isMap(w)) { errors.push("waves must be a mapping (or true for defaults)"); return null; }
   const posInt = (v, d, name) => {
     if (v == null) return d;
     if (Number.isInteger(v) && v > 0) return v;
     warnings.push(`waves.${name} must be a positive integer (using ${d})`);
     return d;
   };
-  const first = w.first && typeof w.first === "object" ? w.first : { strategy: w.first };
+  const first = isMap(w.first) ? w.first : { strategy: w.first };
   const strategy = first.strategy == null ? "stratified" : String(first.strategy);
   if (!WAVE_STRATEGIES.has(strategy)) warnings.push(`waves.first.strategy '${strategy}' unknown (want stratified|proportional|random)`);
   const numMap = (m, name) => {
     const out = {};
     if (m == null) return out;
-    if (typeof m !== "object" || Array.isArray(m)) { warnings.push(`waves.first.${name} must be a mapping of stratum (or glob) to number`); return out; }
+    if (!isMap(m)) { warnings.push(`waves.first.${name} must be a mapping of stratum (or glob) to number`); return out; }
     for (const [k, v] of Object.entries(m)) {
       const n = numOrNaN(v);
       if (Number.isFinite(n) && n >= 0) out[k] = n;
@@ -56,21 +58,24 @@ export function normalizeWaves(raw, taskId, errors, warnings) {
     }
     return out;
   };
-  const mid = w.middle && typeof w.middle === "object" ? w.middle : {};
+  if (w.middle != null && !isMap(w.middle)) warnings.push("waves.middle must be a mapping (using defaults)");
+  const mid = isMap(w.middle) ? w.middle : {};
   let mix = { uncertain: num(mid.uncertain, 0.6), disagree: num(mid.disagree, 0.2), coverage: num(mid.coverage, 0.2) };
   const total = mix.uncertain + mix.disagree + mix.coverage;
   if (total <= 0) { warnings.push("waves.middle fractions sum to 0 (using defaults)"); mix = { uncertain: 0.6, disagree: 0.2, coverage: 0.2 }; }
   else mix = { uncertain: mix.uncertain / total, disagree: mix.disagree / total, coverage: mix.coverage / total };
   const last = w.last == null ? "random" : String(w.last);
   if (last !== "random" && last !== "targeted") warnings.push(`waves.last '${last}' unknown (want random|targeted)`);
-  const accept = w.accept == null ? 0.85 : numOrNaN(w.accept);
-  if (!(accept > 0 && accept <= 1)) warnings.push("waves.accept must be a fraction in (0, 1]");
+  let accept = w.accept == null ? 0.85 : numOrNaN(w.accept);
+  if (!(accept > 0 && accept <= 1)) { warnings.push("waves.accept must be a fraction in (0, 1]"); accept = 0.85; }
+  const standinRaw = w.standin != null ? String(w.standin).trim() : "";
+  const reviewerRaw = w.reviewer != null ? String(w.reviewer).trim() : "";
   return {
     count: posInt(w.count, 3, "count"),
     size: posInt(w.size, 20, "size"),
-    standin: safeReviewer(w.standin || "opus-standin"),
-    reviewer: w.reviewer ? safeReviewer(w.reviewer) : null,
-    accept: accept > 0 && accept <= 1 ? accept : 0.85,
+    standin: safeReviewer(standinRaw || "opus-standin"),
+    reviewer: reviewerRaw ? safeReviewer(reviewerRaw) : null,
+    accept,
     seed: w.seed != null ? String(w.seed) : taskId,
     first: { strategy: WAVE_STRATEGIES.has(strategy) ? strategy : "stratified", quota: numMap(first.quota, "quota"), weights: numMap(first.weights, "weights") },
     middle: mix,
@@ -103,13 +108,14 @@ export function readWaves(taskDir) {
   const waves = [];
   const errors = [];
   let names = [];
-  try { names = fs.readdirSync(dir); } catch { return { waves, errors }; }
+  try { names = fs.readdirSync(dir); } catch (e) { if (e.code !== "ENOENT") errors.push(`waves/: ${e.message}`); return { waves, errors }; }
   for (const f of names) {
     const m = /^wave-(\d+)\.json$/.exec(f);
     if (!m) continue;
     try {
       const w = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
-      if (!w || !Array.isArray(w.items)) throw new Error("no items list");
+      if (!w || typeof w !== "object" || Array.isArray(w) || !Array.isArray(w.items)) throw new Error("no items list");
+      if (w.items.some((x) => !x || typeof x !== "object" || Array.isArray(x) || x.id == null || typeof x.id === "object" || String(x.id) === "")) throw new Error("item missing id");
       w.wave = Number(m[1]);
       w.ids = w.items.map((x) => String(x.id));
       waves.push(w);
@@ -141,7 +147,7 @@ export function waveReviewer(cfg, labels, reviewer) {
   if (cfg?.reviewer) return cfg.reviewer;
   const r = reviewer ? safeReviewer(reviewer) : null;
   const humanCount = (rv) => [...rv.states.values()].filter((s) => s.label != null && (s.source || "human") !== "model-standin").length;
-  if (r && labels.reviewers[r] && humanCount(labels.reviewers[r])) return r;
+  if (r && labels.reviewers?.[r] && humanCount(labels.reviewers[r])) return r;
   let best = null, bestN = 0;
   for (const [name, rv] of Object.entries(labels.reviewers || {})) {
     const n = humanCount(rv);
@@ -345,8 +351,10 @@ export function waveStatus({ task, items, waves, labels, reviewer }) {
   const who = waveReviewer(cfg, labels, reviewer);
   const human = humanStatesOf(labels, who);
   const standin = standinStatesOf(labels, cfg.standin);
+  const itemIds = new Set(items.map((it) => it.id));
+  const liveIds = (w) => w.ids.filter((id) => itemIds.has(id));
   const inWave = new Set(waves.flatMap((w) => w.ids));
-  const current = waves.findIndex((w) => w.ids.some((id) => !human.has(id)));
+  const current = waves.findIndex((w) => liveIds(w).some((id) => !human.has(id)));
   let lastHumanAt = "";
   for (const s of human.values()) if (String(s.at || "") > lastHumanAt) lastHumanAt = String(s.at || "");
   const candidates = items.filter((it) => !human.has(it.id) && !inWave.has(it.id));
@@ -364,7 +372,7 @@ export function waveStatus({ task, items, waves, labels, reviewer }) {
     labeled: items.filter((it) => human.has(it.id)).length, items: items.length,
     candidates: candidates.length, covered, fresh, lastHumanAt: lastHumanAt || null,
     nextStrategy: waves.length >= cfg.count ? null : next === 1 ? cfg.first.strategy : next === cfg.count && cfg.last === "random" ? "random" : "targeted",
-    waves: waves.map((w) => ({ n: w.wave, size: w.ids.length, labeled: w.ids.filter((id) => human.has(id)).length, strategy: w.strategy, frozen_at: w.frozen_at })),
+    waves: waves.map((w) => { const ids = liveIds(w); return { n: w.wave, size: ids.length, labeled: ids.filter((id) => human.has(id)).length, strategy: w.strategy, frozen_at: w.frozen_at }; }),
   };
 }
 
@@ -381,9 +389,10 @@ export function nextWave({ dir, task, items, labels, reviewer, opts = {} }) {
   if (n > cfg.count && !opts.extra) return { error: `all ${cfg.count} waves are frozen; pass --extra to add another (random) wave, e.g. after the hold-out missed the bar` };
   const who = waveReviewer(cfg, labels, reviewer);
   const human = humanStatesOf(labels, who);
+  const itemIds = new Set(items.map((it) => it.id));
   const prev = waves[waves.length - 1];
   if (prev && !opts.early) {
-    const open = prev.ids.filter((id) => !human.has(id)).length;
+    const open = prev.ids.filter((id) => itemIds.has(id) && !human.has(id)).length;
     if (open) return { error: `wave ${prev.wave} still has ${open} unlabeled item(s) for ${who || "the reviewer"}; pass --early to freeze anyway` };
   }
   const inWave = new Set(waves.flatMap((w) => w.ids));
@@ -460,7 +469,7 @@ export function evaluateStandin({ task, waves, human }) {
   }
   const fin = (t) => ({ ...t, rate: t.compared ? t.agree / t.compared : null, ci: wilson(t.agree, t.compared) });
   const holdout = fin(pools.random);
-  const accept = task.waves?.accept ?? 0.85;
+  const accept = validAccept(task.waves?.accept);
   let verdict = "pending";
   if (holdout.compared) verdict = holdout.rate >= accept ? "accepted" : "rejected";
   return {
@@ -479,7 +488,7 @@ export function evaluateStandin({ task, waves, human }) {
 export function prepareStandinRows({ task, items, labels, rows, reviewer, model, includeLabeled = false, human, buildRow, now = new Date() }) {
   const name = safeReviewer(reviewer);
   const existing = labels.reviewers?.[name];
-  if (existing && [...existing.states.values()].some((s) => (s.source || "human") !== "model-standin" && s.label != null)) {
+  if (existing && [...existing.states.values()].some((s) => (s.source || "human") !== "model-standin")) {
     return { error: `labels/${name}.jsonl holds human labels — pick another stand-in name` };
   }
   const ids = new Set(items.map((it) => it.id));

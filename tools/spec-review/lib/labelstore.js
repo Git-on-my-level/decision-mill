@@ -31,7 +31,7 @@ export function readRows(file) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
-      if (r && typeof r === "object" && typeof r.item_id === "string") rows.push(r);
+      if (r && typeof r === "object" && !Array.isArray(r) && typeof r.item_id === "string" && r.item_id.length > 0) rows.push(r);
       else bad++;
     } catch { bad++; } // a torn final line from a crash is skipped, never fatal
   }
@@ -48,13 +48,16 @@ export function foldRows(rows) {
     if (Object.prototype.hasOwnProperty.call(r, "label")) {
       cur.label = r.label == null ? null : String(r.label);
       // A verdict row carries the full field set; an undo clears it.
-      cur.fields = r.label == null ? {} : { ...(r.fields && typeof r.fields === "object" ? r.fields : {}) };
+      cur.fields = r.label == null ? {} : { ...(r.fields && typeof r.fields === "object" && !Array.isArray(r.fields) ? r.fields : {}) };
       cur.at = r.at;
       cur.source = r.source || "human";
       cur.reviewer = r.reviewer;
       for (const k of ["confidence", "rationale", "model", "scope", "audit_group_label"]) if (r[k] != null) cur[k] = r[k]; else delete cur[k];
-    } else if (r.fields && typeof r.fields === "object") {
-      cur.fields = { ...cur.fields, ...r.fields };
+    } else {
+      if (r.fields && typeof r.fields === "object" && !Array.isArray(r.fields)) cur.fields = { ...cur.fields, ...r.fields };
+      if (cur.at == null && r.at != null) cur.at = r.at;
+      if (cur.source == null) cur.source = r.source || "human";
+      if (cur.reviewer == null && r.reviewer != null) cur.reviewer = r.reviewer;
     }
     if (typeof r.note === "string") cur.note = r.note || null;
     out.set(r.scope === "audit" ? `audit:${r.item_id}` : r.item_id, cur);
@@ -67,10 +70,12 @@ export function foldRows(rows) {
 export function readTaskLabels(taskDir) {
   const reviewers = {};
   const dir = labelsDir(taskDir);
-  if (!fs.existsSync(dir)) return { reviewers };
-  for (const f of fs.readdirSync(dir).sort()) {
+  let files;
+  try { files = fs.readdirSync(dir).sort(); } catch (e) { if (e.code === "ENOENT") return { reviewers }; throw e; }
+  for (const f of files) {
     if (!f.endsWith(".jsonl")) continue;
     const file = path.join(dir, f);
+    try { if (!fs.statSync(file).isFile()) continue; } catch (e) { if (e.code === "ENOENT") continue; throw e; }
     const { rows, bad } = readRows(file);
     const name = f.replace(/\.jsonl$/, "");
     const last = rows[rows.length - 1];
@@ -88,10 +93,11 @@ export function buildRow(input, { task, itemIds, reviewer, source, now = new Dat
   const src = source || input.source || "human";
   if (!SOURCES.has(src)) return { error: `source must be human, suggested-accepted or model-standin (got '${src}')` };
   const row = { item_id: itemId };
-  const hasLabel = Object.prototype.hasOwnProperty.call(input, "label");
+  const hasLabel = Object.prototype.hasOwnProperty.call(input, "label") && input.label !== undefined;
   if (hasLabel) {
     if (input.label === null) row.label = null;
     else {
+      if (typeof input.label === "object") return { error: "label must be a string (or null)" };
       const id = String(input.label);
       if (task.kind !== "speakers" && !task.labels.some((l) => l.id === id)) return { error: `unknown label '${id}' (want ${task.labels.map((l) => l.id).join("|")})` };
       if (!id.trim() || id.length > 120) return { error: "label must be 1–120 characters" };
@@ -104,7 +110,7 @@ export function buildRow(input, { task, itemIds, reviewer, source, now = new Dat
     if (row.scope === "audit") row.audit_group_label = input.audit_group_label ?? null;
   }
   if (input.fields != null) {
-    if (typeof input.fields !== "object" || Array.isArray(input.fields)) return { error: "fields must be a mapping" };
+    if (typeof input.fields !== "object" || Array.isArray(input.fields) || input.fields instanceof Date || ArrayBuffer.isView(input.fields)) return { error: "fields must be a mapping" };
     const fields = {};
     for (const [k, v] of Object.entries(input.fields)) {
       const f = task.fields.find((x) => x.id === k);
@@ -118,10 +124,10 @@ export function buildRow(input, { task, itemIds, reviewer, source, now = new Dat
     row.fields = fields;
   }
   if (input.note != null) row.note = String(input.note).slice(0, 8000);
-  if (!hasLabel && row.fields == null && row.note == null) return { error: "row needs a label, fields or a note" };
+  if (!hasLabel && (!row.fields || !Object.keys(row.fields).length) && row.note == null) return { error: "row needs a label, fields or a note" };
   if (src === "model-standin") {
     if (input.confidence != null) {
-      const c = input.confidence === "" || typeof input.confidence === "boolean" ? NaN : Number(input.confidence);
+      const c = typeof input.confidence === "number" ? input.confidence : typeof input.confidence === "string" && input.confidence.trim() !== "" ? Number(input.confidence) : NaN;
       if (!Number.isFinite(c) || c < 0 || c > 1) return { error: "confidence must be between 0 and 1" };
       row.confidence = c;
     }
@@ -140,13 +146,16 @@ export function buildRow(input, { task, itemIds, reviewer, source, now = new Dat
 // the final line (and readRows skips a torn line).
 const queues = new Map();
 export function appendRows(file, rows) {
-  if (!rows.length) return queues.get(file) || Promise.resolve();
-  const prev = queues.get(file) || Promise.resolve();
+  const key = path.resolve(file);
+  if (!rows.length) return queues.get(key) || Promise.resolve();
+  const prev = queues.get(key) || Promise.resolve();
   const next = prev.then(() => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const text = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
     fs.appendFileSync(file, text);
   });
-  queues.set(file, next.catch(() => {}));
+  const tail = next.catch(() => {});
+  queues.set(key, tail);
+  tail.finally(() => { if (queues.get(key) === tail) queues.delete(key); });
   return next;
 }

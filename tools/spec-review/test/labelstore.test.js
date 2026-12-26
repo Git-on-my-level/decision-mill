@@ -102,3 +102,43 @@ test("buildRow rejects array inputs and empty/boolean stand-in confidence", () =
     assert.match(buildRow({ item_id: "a", label: "keep", confidence: bad }, ctx).error, /confidence/, `confidence=${JSON.stringify(bad)}`);
   }
 });
+
+test("labelstore hardening: empty item_id, note-only metadata, stray dirs, undefined/object labels, and path-normalized queues", async () => {
+  const dir = tmpdir();
+  try {
+    // readRows skips empty item_id and array lines; readTaskLabels skips stray *.jsonl directories.
+    fs.mkdirSync(path.join(dir, "labels", "stray.jsonl"), { recursive: true });
+    const f = reviewerFile(dir, "alice");
+    fs.writeFileSync(f, '{"item_id":"","label":"keep"}\n["arr"]\n{"item_id":"a","note":"first","reviewer":"alice","source":"human","at":"2026-01-01T00:00:00Z"}\n{"item_id":"b","label":"keep","fields":["bad"]}\n');
+    const { rows, bad } = readRows(f);
+    assert.equal(rows.length, 2);
+    assert.equal(bad, 2);
+    const { reviewers } = readTaskLabels(dir);
+    assert.ok(!("stray" in reviewers), "directory ending in .jsonl is ignored");
+    const stA = reviewers.alice.states.get("a");
+    assert.equal(stA.at, "2026-01-01T00:00:00Z");
+    assert.equal(stA.source, "human");
+    assert.equal(stA.reviewer, "alice");
+    assert.deepEqual(reviewers.alice.states.get("b").fields, {}, "array fields in corrupt row are ignored");
+
+    // buildRow rejects undefined/object labels (including on speaker tasks), Date fields, empty fields-only rows, and whitespace/array confidence.
+    const spTask = { kind: "speakers", labels: [], fields: [] };
+    assert.match(buildRow({ item_id: "g1", label: undefined }, { task: spTask, itemIds: new Set(["g1"]), reviewer: "me" }).error, /needs a label/);
+    assert.match(buildRow({ item_id: "g1", label: {} }, { task: spTask, itemIds: new Set(["g1"]), reviewer: "me" }).error, /label must be a string/);
+    const ctx = { task, itemIds: new Set(["a"]), reviewer: "bot", source: "model-standin" };
+    assert.match(buildRow({ item_id: "a", fields: {} }, ctx).error, /needs a label/);
+    assert.match(buildRow({ item_id: "a", label: "keep", fields: new Date() }, ctx).error, /fields must be a mapping/);
+    for (const badConf of ["   ", [], [0.5]]) {
+      assert.match(buildRow({ item_id: "a", label: "keep", confidence: badConf }, ctx).error, /confidence/);
+    }
+
+    // appendRows serializes across different path spellings of the same file.
+    const qFile = reviewerFile(dir, "queue-test");
+    const altSpelling = path.join(path.dirname(qFile), ".", path.basename(qFile));
+    await Promise.all([
+      appendRows(qFile, [{ item_id: "x1", label: "keep" }]),
+      appendRows(altSpelling, [{ item_id: "x2", label: "noise" }]),
+    ]);
+    assert.equal(readRows(qFile).rows.length, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

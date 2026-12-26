@@ -33,8 +33,7 @@ export function truthMap({ task, labels, reviewer, fill = false, standinName = n
     }
     return best;
   };
-  const reviewerHas = reviewer && labels.reviewers?.[reviewer];
-  const human = pickLatest("human", reviewerHas ? reviewer : null);
+  const human = pickLatest("human", reviewer || null);
   for (const [id, s] of human) truth.set(id, { label: s.label, abstain: abstainIds.has(s.label), filled: false, by: s.by, state: s });
   if (fill) {
     const standin = pickLatest("model-standin", standinName);
@@ -46,8 +45,7 @@ export function truthMap({ task, labels, reviewer, fill = false, standinName = n
   return truth;
 }
 
-const numOrNaN = (v) => (v == null || v === "" || typeof v === "boolean" ? NaN : Number(v));
-function confusion() { return {}; }
+const numOrNaN = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
 function bump(m, a, b) { (m[a] ||= {}); m[a][b] = (m[a][b] || 0) + 1; }
 
 // Which label a high score means. Explicit `positive_label` wins; otherwise, when
@@ -109,7 +107,8 @@ export function thresholdCurve(model, items, truth, pos) {
   for (const b of bins) b.rate = b.n ? b.positive / b.n : null;
   const cands = new Set();
   for (let i = 0; i <= 20; i++) cands.add(+(lo + ((hi - lo) * i) / 20).toFixed(4));
-  if (model.threshold != null) cands.add(+Number(model.threshold).toFixed(4));
+  const th0 = numOrNaN(model.threshold);
+  if (Number.isFinite(th0)) cands.add(+th0.toFixed(4));
   for (const v of [0.9, 0.93, 0.95, 0.97, 0.99]) if (unit) cands.add(v);
   const totalPos = rows.filter((r) => r.positive).length;
   const sweep = [...cands].sort((a, b) => a - b).map((th) => {
@@ -117,7 +116,7 @@ export function thresholdCurve(model, items, truth, pos) {
     for (const r of rows) if (r.s >= th) { if (r.positive) tp++; else fp++; }
     const fn = totalPos - tp;
     const tn = rows.length - totalPos - fp;
-    return { threshold: th, flagged: tp + fp, tp, fp, fn, tn, agree: tp + tn, rate: (tp + tn) / rows.length, current: model.threshold != null && Math.abs(th - model.threshold) < 1e-9 };
+    return { threshold: th, flagged: tp + fp, tp, fp, fn, tn, agree: tp + tn, rate: (tp + tn) / rows.length, current: Number.isFinite(th0) && Math.abs(th - th0) < 1e-9 };
   });
   // Safest threshold: the lowest one that flags no item the reviewer labeled
   // otherwise. Shown because "how much can we catch without losing anything you
@@ -127,7 +126,7 @@ export function thresholdCurve(model, items, truth, pos) {
 }
 
 function compare(name, kind, items, truth, verdictOf, abstain) {
-  const res = { id: name, kind, compared: 0, agree: 0, missing: 0, confusion: confusion(), perStratum: {}, disagreements: [], humanOnly: { compared: 0, agree: 0 } };
+  const res = { id: name, kind, compared: 0, agree: 0, missing: 0, confusion: {}, perStratum: {}, disagreements: [], humanOnly: { compared: 0, agree: 0 } };
   for (const it of items) {
     const t = truth.get(it.id);
     if (!t || t.abstain) continue;
@@ -166,7 +165,7 @@ export function computeResults({ task, items, labels, reviewer = null, fill = fa
   for (const t of human) counts.labelDist[t.label] = (counts.labelDist[t.label] || 0) + 1;
 
   const humanIds = new Set(human.map((t) => t.state.item_id));
-  const rounds = task.waves && waves ? waves.map((w) => ({ n: w.wave, ids: w.ids })) : buildRounds(items, task);
+  const rounds = task.waves && waves ? waves.map((w) => ({ n: w.wave, ids: w.ids.filter((id) => byId.has(id)) })) : buildRounds(items, task);
   const cur = currentRound(rounds, humanIds);
   counts.rounds = { total: rounds.length, done: rounds.filter((r) => r.ids.every((id) => humanIds.has(id))).length, current: cur < rounds.length ? cur + 1 : null };
 
@@ -190,7 +189,7 @@ export function computeResults({ task, items, labels, reviewer = null, fill = fa
       const s = states.get(it.id);
       return s && s.label != null && s.source === "model-standin" ? s.label : null;
     }, abstain);
-    r.labeled = [...states.values()].filter((s) => s.label != null && s.source === "model-standin").length;
+    r.labeled = [...states.values()].filter((s) => s.label != null && s.source === "model-standin" && byId.has(s.item_id)).length;
     models.push(r);
   }
 
@@ -260,7 +259,10 @@ export function usefulness(counts, models, task) {
   const dist = Object.entries(counts.labelDist).filter(([k]) => !task.labels.some((l) => l.id === k && isAbstain(l)));
   let verdict = "useful";
   let headline;
-  if (dist.length === 1 && n >= 5) {
+  if (n === 0) {
+    verdict = "empty";
+    headline = "Only unsure labels so far — label a card to compare models.";
+  } else if (dist.length === 1 && n >= 5) {
     verdict = "one-sided";
     headline = `All ${n} of your labels are '${dist[0][0]}'. Agreement cannot separate the models yet — label items from other strata.`;
   } else if (disagreeIds.size) {

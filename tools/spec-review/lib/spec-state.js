@@ -12,9 +12,7 @@ export function specFiles(dir) {
     .sort();
 }
 
-export function specSummary(dir, file) {
-  const slug = file.replace(/\.md$/, "");
-  const text = fs.readFileSync(path.join(dir, file), "utf8");
+function summarizeSpecText(slug, file, text) {
   const { frontmatter, items, errors } = parseSpec(text);
   // `decidable` excludes kind: general — GEN items have no decide affordance, so
   // counting them in the denominator made 100% unreachable on every spec. The
@@ -37,20 +35,45 @@ export function specSummary(dir, file) {
   return { slug, file, title: frontmatter?.title || slug, status: frontmatter?.status, baseline: frontmatter?.baseline, counts, byKind, parseErrors: errors };
 }
 
+export function specSummary(dir, file) {
+  return summarizeSpecText(file.replace(/\.md$/, ""), file, fs.readFileSync(path.join(dir, file), "utf8"));
+}
+
 // What a spec-mode waiter watches: one spec, or every spec in the directory. The etag is a
 // content hash, recomputed only when a file's stat changes.
 const scopeCache = new Map();
 export function scopeState(dir, slug) {
   const files = slug ? specFiles(dir).filter((f) => f === `${slug}.md`) : specFiles(dir);
   if (slug && !files.length) throw Object.assign(new Error(`unknown spec '${slug}'`), { code: 404 });
-  const key = files.map((f) => { const st = fs.statSync(path.join(dir, f)); return `${f}:${st.mtimeMs}:${st.size}`; }).join("|");
+  const statEntries = [];
+  for (const f of files) {
+    try {
+      const st = fs.statSync(path.join(dir, f));
+      statEntries.push({ f, sig: `${f}:${st.ino}:${st.mtimeMs}:${st.size}` });
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+      if (slug) throw Object.assign(new Error(`unknown spec '${slug}'`), { code: 404 });
+    }
+  }
+  const key = statEntries.map((x) => x.sig).join("|");
   const ck = `${dir}|${slug || ""}`;
   const hit = scopeCache.get(ck);
   if (hit && hit.key === key) return hit.value;
-  const specs = files.map((f) => specSummary(dir, f));
+  const specs = [];
+  const rawParts = [];
+  for (const { f } of statEntries) {
+    let text;
+    try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+      if (slug) throw Object.assign(new Error(`unknown spec '${slug}'`), { code: 404 });
+      continue;
+    }
+    specs.push(summarizeSpecText(f.replace(/\.md$/, ""), f, text));
+    rawParts.push(`${f}\0${text}`);
+  }
   const counts = { decidable: 0, decided: 0, open: 0, deferred: 0, team: 0, needsMetrics: 0 };
   for (const sp of specs) for (const k of Object.keys(counts)) counts[k] += sp.counts[k] || 0;
-  const etag = etagOf(files.map((f) => `${f}\0${fs.readFileSync(path.join(dir, f), "utf8")}`).join("\0"));
+  const etag = etagOf(rawParts.join("\0"));
   const value = { etag, counts, specs: specs.map((sp) => ({ slug: sp.slug, title: sp.title, counts: sp.counts })) };
   scopeCache.set(ck, { key, value });
   return value;

@@ -10,6 +10,7 @@
 // Comments live beside labels/, never inside it, so a comment row can never fold
 // into a label state.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { safeReviewer, appendRows } from "./labelstore.js";
@@ -39,13 +40,14 @@ export function normalizeCommentTags(raw, warnings = []) {
     const id = String(t && typeof t === "object" ? t.id ?? "" : t ?? "").trim();
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(id)) { warnings.push(`comment_tags: bad tag '${id}' (want a short id like wrong-name)`); continue; }
     if (out.some((x) => x.id === id)) { warnings.push(`comment_tags: duplicate tag '${id}'`); continue; }
-    out.push({ id, label: t && typeof t === "object" && t.label ? String(t.label) : id.replace(/-/g, " ") });
+    const lbl = t && typeof t === "object" && t.label != null ? String(t.label) : "";
+    out.push({ id, label: lbl || id.replace(/-/g, " ") });
   }
   return out;
 }
 
 export function newCommentId(now = new Date()) {
-  return `c-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `c-${now.getTime().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
 }
 
 // Fold rows (file order) into Map<comment_id, comment>. Deleted comments stay in
@@ -53,7 +55,7 @@ export function newCommentId(now = new Date()) {
 export function foldComments(rows) {
   const out = new Map();
   for (const r of rows) {
-    if (!r || typeof r.comment_id !== "string") continue;
+    if (!r || typeof r !== "object" || Array.isArray(r) || typeof r.comment_id !== "string" || !r.comment_id) continue;
     const cur = out.get(r.comment_id) || { comment_id: r.comment_id, item_id: r.item_id, anchor: null, quote: "", start: null, end: null, text: "", tags: [], deleted: false, rows: 0, created_at: r.at };
     cur.rows++;
     for (const k of ["item_id", "anchor", "quote", "start", "end", "text", "reviewer"]) if (r[k] !== undefined) cur[k] = r[k];
@@ -69,10 +71,12 @@ export function foldComments(rows) {
 export function readTaskComments(taskDir) {
   const reviewers = {};
   const dir = commentsDir(taskDir);
-  if (!fs.existsSync(dir)) return { reviewers };
-  for (const f of fs.readdirSync(dir).sort()) {
+  let files;
+  try { files = fs.readdirSync(dir).sort(); } catch (e) { if (e.code === "ENOENT") return { reviewers }; throw e; }
+  for (const f of files) {
     if (!f.endsWith(".jsonl")) continue;
     const file = path.join(dir, f);
+    try { if (!fs.statSync(file).isFile()) continue; } catch (e) { if (e.code === "ENOENT") continue; throw e; }
     const { rows, bad } = readCommentRows(file);
     reviewers[f.replace(/\.jsonl$/, "")] = { file, comments: foldComments(rows), bad, rowCount: rows.length };
   }
@@ -90,7 +94,7 @@ export function readCommentRows(file) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
-      if (r && typeof r === "object" && typeof r.comment_id === "string") rows.push(r);
+      if (r && typeof r === "object" && !Array.isArray(r) && typeof r.comment_id === "string" && r.comment_id.length > 0) rows.push(r);
       else bad++;
     } catch { bad++; }
   }
@@ -107,7 +111,7 @@ export function liveComments(all, itemId = null) {
       out.push({ ...c, reviewer: c.reviewer || name, file_reviewer: name });
     }
   }
-  return out.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+  return out.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || String(a.comment_id).localeCompare(String(b.comment_id)));
 }
 
 export const publicComment = (c) => ({ comment_id: c.comment_id, item_id: c.item_id, anchor: c.anchor, quote: c.quote, start: c.start, end: c.end, text: c.text, tags: c.tags || [], reviewer: c.reviewer, at: c.at, created_at: c.created_at, edited: c.rows > 1 });
@@ -135,14 +139,14 @@ export function buildCommentRow(input, { task, itemIds, reviewer, own, now = new
     if (!ANCHOR_RE.test(anchor)) return { error: "anchor required (the block the quote sits in, e.g. \"A\" or \"seg:3\"), at most 120 characters" };
     const quote = String(input.quote ?? "");
     if (!quote.trim()) return { error: "quote required (the selected text)" };
-    const toOffset = (v) => (v == null || v === "" || typeof v === "boolean" ? NaN : Number(v));
+    const toOffset = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
     const start = toOffset(input.start), end = toOffset(input.end);
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) return { error: "start and end must be character offsets with 0 <= start < end" };
     const text = String(input.text ?? "").trim();
     const tg = checkTags(input.tags);
     if (tg.error) return { error: tg.error };
     if (!text && !(tg.tags && tg.tags.length)) return { error: "a comment needs text or a tag" };
-    let id = input.comment_id ? String(input.comment_id) : newCommentId(now);
+    let id = input.comment_id != null ? String(input.comment_id) : newCommentId(now);
     if (!CID_RE.test(id)) return { error: "bad comment_id" };
     if (own && own.has(id)) return { error: `comment ${id} already exists` };
     return { row: { comment_id: id, item_id: itemId, anchor, quote: quote.slice(0, 2000), start, end, text: text.slice(0, 4000), tags: tg.tags || [], ...base } };

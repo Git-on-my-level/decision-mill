@@ -18,11 +18,11 @@ export const LABEL_CONDITIONS = "wave-ready | round-done | labeled>=N | done | c
 export function parseDuration(v) {
   if (v == null || v === "") return null;
   const s = String(v).trim();
-  if (/^\d+(\.\d+)?$/.test(s)) return Number(s);
+  if (/^\d+(\.\d+)?$/.test(s)) { const n = Number(s); return Number.isFinite(n) ? n : null; }
   const re = /(\d+(?:\.\d+)?)\s*(d|h|m|s)/g;
   let total = 0, used = "", m;
   while ((m = re.exec(s))) { total += Number(m[1]) * { d: 86400, h: 3600, m: 60, s: 1 }[m[2]]; used += m[0]; }
-  return used.replace(/\s/g, "") === s.replace(/\s/g, "") && used ? total : null;
+  return used.replace(/\s/g, "") === s.replace(/\s/g, "") && used && Number.isFinite(total) ? total : null;
 }
 
 // Parse an `until` value for one mode. Returns {kind, n?} or {error}.
@@ -58,16 +58,21 @@ export function requestTimeout(v) {
 export function longPoll(req, res, json, { timeoutS, check, intervalMs = 500 }) {
   const started = Date.now();
   return new Promise((resolve) => {
+    if (res.writableEnded || res.destroyed) return resolve();
     let timer = null;
     let finished = false;
+    const onClose = () => {
+      if (!res.writableEnded && !finished) { finished = true; clearTimeout(timer); resolve(); }
+    };
     const finish = (code, body) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
-      if (!res.writableEnded && !res.destroyed) json(res, code, body);
+      if (typeof res.off === "function") res.off("close", onClose);
+      if (!res.headersSent && !res.writableEnded && !res.destroyed) json(res, code, body);
       resolve();
     };
-    req.on("close", () => { if (!res.writableEnded) { finished = true; clearTimeout(timer); resolve(); } });
+    if (typeof res.once === "function") res.once("close", onClose);
     const tick = () => {
       if (finished) return;
       let r;
@@ -109,7 +114,7 @@ export async function waitLoop({ buildUrl, totalS, perRequestS = 300, fetchImpl 
       return { code: 1, body: last, message: `server unreachable: ${e.cause?.code || e.message}` };
     }
     if (!body && signal.aborted) return { code: 2, body: last, message: "timed out" };
-    if (!res.ok || !body) return { code: 1, httpStatus: res.status, body: last, message: `server error ${res.status}: ${(body && body.error) || res.statusText}` };
+    if (!res.ok || !body || typeof body !== "object" || Array.isArray(body)) return { code: 1, httpStatus: res.status, body: last, message: `server error ${res.status}: ${(body && body.error) || res.statusText}` };
     last = body;
     if (body.status === "satisfied") return { code: 0, body };
     if (body.status !== "timeout") return { code: 1, httpStatus: res.status, body, message: `unexpected response status '${body.status}'` };

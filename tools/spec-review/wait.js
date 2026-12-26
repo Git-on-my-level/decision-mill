@@ -28,7 +28,7 @@ const base = (flag("--url") || `http://127.0.0.1:${process.env.PORT || 4599}`).r
 const until = flag("--until") || "all-decided";
 const cond = parseUntil(until, "spec");
 if (cond.error) { console.error(`wait.js: ${cond.error}`); process.exit(1); }
-const totalS = parseDuration(flag("--timeout") || "1h");
+const totalS = parseDuration(flag("--timeout") ?? "1h");
 if (totalS == null) { console.error(`wait.js: bad --timeout '${flag("--timeout")}' (want 3h, 90m, 45s or seconds)`); process.exit(1); }
 
 const summary = (b) => {
