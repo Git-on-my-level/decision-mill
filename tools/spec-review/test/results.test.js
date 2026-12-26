@@ -143,3 +143,41 @@ test("null/empty/boolean scores are treated as missing rather than 0, while 0 is
   assert.equal(m.agree, 2);
   assert.equal(m.curve.n, 2);
 });
+
+test("truthMap honors explicit reviewer without falling back to others; all-unsure usefulness and non-numeric threshold/scores", () => {
+  // Explicit reviewer with no labels must not inherit another reviewer's labels.
+  const tAlice = truthMap({ task, labels, reviewer: "alice" });
+  assert.equal(tAlice.size, 0);
+  const rAlice = computeResults({ task, items, labels, reviewer: "alice" });
+  assert.equal(rAlice.counts.humanLabeled, 0);
+  assert.equal(rAlice.usefulness.verdict, "empty");
+  // Same consistency in wavesResults when waves.reviewer has 0 labels while another human has labels.
+  const { task: wtask } = normalizeTask({
+    labels: [{ id: "keep" }, { id: "noise" }, { id: "unsure" }],
+    models: [{ id: "lite", verdict_path: "hidden.l.v" }],
+    waves: { reviewer: "alice", count: 2, size: 2 },
+  }, "wt");
+  const wr = computeResults({ task: wtask, items, labels, reviewer: null, waves: [] });
+  assert.equal(wr.waves.final.human, 0);
+  assert.equal(wr.waves.final.models[0].humanOnly.compared, 0);
+
+  // All-unsure human labels report verdict "empty", not "useful" with "all 0 of your labels".
+  const onlyUnsure = lab({ me: [h("a", "unsure"), h("b", "unsure")] });
+  const ru = computeResults({ task, items, labels: onlyUnsure, reviewer: "me" });
+  assert.equal(ru.usefulness.verdict, "empty");
+  assert.match(ru.usefulness.headline, /Only unsure labels/);
+  assert.ok(ru.usefulness.lines.some((l) => /2 marked unsure/.test(l)));
+
+  // Stand-in r.labeled excludes orphan rows for removed items; whitespace/array scores treated as missing; non-numeric threshold ignored.
+  const withOrphanStandin = lab({ me: [h("a", "keep")], bot: [s("a", "keep"), s("removed-id", "noise")] });
+  const ro = computeResults({ task, items, labels: withOrphanStandin, reviewer: "me" });
+  assert.equal(ro.models.find((m) => m.id === "bot").labeled, 1);
+
+  const curve = thresholdCurve({ score_path: "hidden.r.p", threshold: "bad" }, [
+    { id: "a", hidden: { r: { p: 0.2 } } },
+    { id: "b", hidden: { r: { p: "   " } } },
+    { id: "c", hidden: { r: { p: [] } } },
+  ], truthMap({ task, labels: lab({ me: [h("a", "keep"), h("b", "keep"), h("c", "noise")] }), reviewer: "me" }), "noise");
+  assert.equal(curve.n, 1);
+  assert.ok(curve.sweep.every((row) => Number.isFinite(row.threshold) && !row.current));
+});

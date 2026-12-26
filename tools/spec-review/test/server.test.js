@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { copyExamples, startServer, REPO } from "./helpers.js";
 import { parseSpec } from "../lib/parser.js";
@@ -204,4 +205,71 @@ test("HTTP code panel resolves trailing-slash/symlinked roots and blocks symlink
     assert.equal(d0.status, 200, JSON.stringify(d0.body));
     assert.equal(d0.body.item.meta.decision_detail, "0");
   } finally { await s.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("HTTP hardening: malformed URL returns 400 without crashing, write/code/media/standin guards", async () => {
+  // Raw HTTP request with invalid URL target returns 400 and keeps server alive.
+  const port = Number(new URL(srv.base).port);
+  const rawResp = await new Promise((resolve, reject) => {
+    const sock = net.connect(port, "127.0.0.1", () => {
+      sock.write("GET //bad:port/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    });
+    let out = "";
+    sock.on("data", (d) => { out += d; });
+    sock.on("end", () => resolve(out));
+    sock.on("error", reject);
+  });
+  assert.match(rawResp, /^HTTP\/1\.1 400 /);
+  assert.equal((await srv.get("/api/config")).status, 200, "server stays alive after malformed URL");
+
+  // Case-insensitive Host/Origin comparison in writeAllowed.
+  const sameCase = await srv.post("/api/task/demo-task/label", { item_id: "conv-001", label: "keep" }, { origin: `http://127.0.0.1:${port}`, host: `127.0.0.1:${port}` });
+  assert.equal(sameCase.status, 200);
+  const mixedHost = await srv.post("/api/task/demo-task/label", { item_id: "conv-001", label: "keep" }, { origin: `http://localhost:${port}`, "x-forwarded-host": `LOCALHOST:${port}` });
+  assert.equal(mixedHost.status, 200);
+
+  // Spec writes: reject blank/object note, multiline/blank title, and meta.id mismatch in append-item.
+  assert.equal((await srv.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "note", text: "   " })).status, 400);
+  assert.equal((await srv.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "note", text: {} })).status, 400);
+  assert.equal((await srv.post("/api/spec/todo-lists/item/DEC-TODO-097", { action: "append-item", title: "   ", meta: { kind: "decision" } })).status, 400);
+  assert.equal((await srv.post("/api/spec/todo-lists/item/DEC-TODO-097", { action: "append-item", title: "line1\nline2", meta: { kind: "decision" } })).status, 400);
+  assert.equal((await srv.post("/api/spec/todo-lists/item/DEC-TODO-097", { action: "append-item", title: "ok", meta: { id: "DEC-TODO-999", kind: "decision" } })).status, 400);
+
+  // Code panel: trailing-slash directory locator avoids double slash; inverted range past EOF warns.
+  const dirRes = await srv.get("/api/code?locator=repo:examples/code/");
+  assert.equal(dirRes.status, 200, JSON.stringify(dirRes.body));
+  assert.equal(dirRes.body.directory, true);
+  assert.ok(dirRes.body.entries.every((e) => !e.locator.includes("//")), JSON.stringify(dirRes.body.entries));
+  const invRange = await srv.get("/api/code?locator=repo:package.json&lines=99999-1");
+  assert.equal(invRange.status, 200);
+  assert.match(invRange.body.warning, /extend past end of file/);
+
+  // Stand-in endpoints reject whitespace-only reviewer names.
+  assert.equal((await srv.post("/api/task/demo-task/labels", { reviewer: "   ", labels: [{ item_id: "conv-001", label: "keep" }] })).status, 400);
+  assert.equal((await srv.post("/api/task/demo-task/label", { item_id: "conv-001", label: "keep", source: "model-standin", reviewer: "   " })).status, 400);
+
+  // Suggestions rejects prototype keys with 409 (not 400/500).
+  assert.equal((await srv.post("/api/task/speaker-demo/suggestions", { ids: ["toString"] })).status, 409);
+
+  // Media range edge cases: suffix range, open-ended range, out-of-range 416, and bytes=-0 416.
+  const suf = await fetch(`${srv.base}/api/task/demo-task/media?src=media/conv-001.m4a`, { headers: { range: "bytes=-16" } });
+  assert.equal(suf.status, 206);
+  assert.equal((await suf.arrayBuffer()).byteLength, 16);
+  const open = await fetch(`${srv.base}/api/task/demo-task/media?src=media/conv-001.m4a`, { headers: { range: "bytes=10-" } });
+  assert.equal(open.status, 206);
+  assert.equal((await fetch(`${srv.base}/api/task/demo-task/media?src=media/conv-001.m4a`, { headers: { range: "bytes=9999999-" } })).status, 416);
+  assert.equal((await fetch(`${srv.base}/api/task/demo-task/media?src=media/conv-001.m4a`, { headers: { range: "bytes=-0" } })).status, 416);
+
+  // viewItem reveal treats non-numeric scores ("", false) as null while preserving 0.
+  const itemDir = path.join(root, "labels/score-reveal-test");
+  fs.mkdirSync(itemDir, { recursive: true });
+  fs.writeFileSync(path.join(itemDir, "task.yaml"), "title: S\nblind: false\nlabels: [{id: keep}, {id: noise}]\nmodels: [{id: m, score_path: hidden.s, threshold: 0.5, positive_label: noise, negative_label: keep}]\n");
+  fs.writeFileSync(path.join(itemDir, "items.jsonl"), [
+    { id: "zero", content: { type: "text", body: "a" }, hidden: { s: 0 } },
+    { id: "blank", content: { type: "text", body: "b" }, hidden: { s: "" } },
+    { id: "bool", content: { type: "text", body: "c" }, hidden: { s: false } },
+  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  assert.equal((await srv.get("/api/task/score-reveal-test/item/zero")).body.item.reveal[0].score, 0);
+  assert.equal((await srv.get("/api/task/score-reveal-test/item/blank")).body.item.reveal[0].score, null);
+  assert.equal((await srv.get("/api/task/score-reveal-test/item/bool")).body.item.reveal[0].score, null);
 });

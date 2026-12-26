@@ -6,11 +6,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { buildCommentRow, foldComments, letterModels, anchorLetter, commentSummary, normalizeCommentTags, DEFAULT_COMMENT_TAGS } from "../lib/comments.js";
+import { buildCommentRow, foldComments, readCommentRows, readTaskComments, liveComments, letterModels, anchorLetter, commentSummary, normalizeCommentTags, DEFAULT_COMMENT_TAGS } from "../lib/comments.js";
 import { normalizeTask, loadTask } from "../lib/task.js";
 import { parseUntil } from "../lib/wait.js";
 import { labelCondition } from "../lib/label-api.js";
-import { copyExamples, startServer, TOOL } from "./helpers.js";
+import { tmpdir, copyExamples, startServer, TOOL } from "./helpers.js";
 
 await import("../public/comment-logic.js");
 const CL = globalThis.CommentLogic;
@@ -211,4 +211,29 @@ test("buildCommentRow rejects array inputs and null/empty/boolean offsets", () =
   for (const [start, end] of [[null, 2], ["", 2], [false, 2], [0, true], [0, ""]]) {
     assert.match(buildCommentRow({ item_id: "i1", anchor: "A", quote: "x", start, end, text: "t" }, ctx).error, /offsets/, `offsets ${JSON.stringify([start, end])}`);
   }
+});
+
+test("comments hardening: whitespace/array offsets, explicit bad comment_id, stray dirs, deterministic tie-breaking, falsy tag label", () => {
+  const task = variantTask();
+  const ctx = { task, itemIds: new Set(["i1"]), reviewer: "d", own: new Map() };
+  for (const [start, end] of [["   ", 2], [[], 2], [0, "   "], [0, [2]]]) {
+    assert.match(buildCommentRow({ item_id: "i1", anchor: "A", quote: "x", start, end, text: "t" }, ctx).error, /offsets/);
+  }
+  assert.match(buildCommentRow({ item_id: "i1", anchor: "A", quote: "x", start: 0, end: 1, text: "t", comment_id: "" }, ctx).error, /bad comment_id/);
+  assert.match(buildCommentRow({ item_id: "i1", anchor: "A", quote: "x", start: 0, end: 1, text: "t", comment_id: 0 }, ctx).error, /bad comment_id/);
+  assert.deepEqual(normalizeCommentTags([{ id: "zero", label: 0 }]), [{ id: "zero", label: "0" }]);
+
+  // foldComments & readCommentRows skip empty comment_id and arrays; readTaskComments skips directories ending in .jsonl.
+  const dir = tmpdir();
+  try {
+    fs.mkdirSync(path.join(dir, "comments", "stray.jsonl"), { recursive: true });
+    const f = path.join(dir, "comments", "d.jsonl");
+    fs.writeFileSync(f, '{"comment_id":"","item_id":"i1"}\n["arr"]\n{"comment_id":"c-b","item_id":"i1","text":"b","at":"2026-01-01T00:00:00Z"}\n{"comment_id":"c-a","item_id":"i1","text":"a","at":"2026-01-01T00:00:00Z"}\n');
+    const { rows, bad } = readCommentRows(f);
+    assert.equal(rows.length, 2);
+    assert.equal(bad, 2);
+    const all = readTaskComments(dir);
+    assert.ok(!("stray" in all.reviewers));
+    assert.deepEqual(liveComments(all).map((c) => c.comment_id), ["c-a", "c-b"], "equal timestamps tie-break deterministically by comment_id");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

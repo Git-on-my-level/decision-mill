@@ -99,7 +99,7 @@ async function wait() {
   if (!until) die(1, "wait: --until is required (wave-ready | round-done | labeled:N | done | change | commented | commented:N)");
   const cond = parseUntil(until, "label");
   if (cond.error) die(1, `wait: ${cond.error}`);
-  const totalS = parseDuration(o.timeout || "1h");
+  const totalS = parseDuration(o.timeout ?? "1h");
   if (totalS == null) die(1, `wait: bad --timeout '${o.timeout}' (want 3h, 90m, 45s or seconds)`);
   if (!ref) die(1, usage);
   const line = (b) => b ? `${b.labeled}/${b.items} labeled by ${b.reviewer || "—"}${b.waves ? ` · waves ${b.waves.frozen}/${b.waves.count} frozen, state ${b.waves.state}` : b.current != null ? ` · ${b.unit} ${b.current} of ${b.rounds.length} current` : " · all rounds done"}` : "";

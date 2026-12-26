@@ -7,8 +7,9 @@ import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import * as yaml from "js-yaml";
-import { parseDuration, parseUntil, waitLoop, longPoll } from "../lib/wait.js";
-import { labelCondition } from "../lib/label-api.js";
+import { parseDuration, parseUntil, requestTimeout, waitLoop, watchLoop, longPoll } from "../lib/wait.js";
+import { labelCondition, labelWaitState } from "../lib/label-api.js";
+import { scopeState } from "../lib/spec-state.js";
 import { copyExamples, startServer, freePort, TOOL, REPO } from "./helpers.js";
 
 // Run a CLI asynchronously (the server under test runs in this process's event loop).
@@ -260,4 +261,101 @@ test("waitLoop chains body.since across polls so until=commented does not false-
   });
   assert.equal(noComment.code, 2, "must time out when no comment arrives");
   assert.ok(polls >= 2, `expected multiple chained polls, got ${polls}`);
+});
+
+test("parseDuration rejects Infinity overflow; waitLoop rejects non-object JSON; watchLoop covers all outcomes", async () => {
+  assert.equal(parseDuration("9".repeat(400)), null);
+  assert.equal(parseDuration(`${"9".repeat(400)}d`), null);
+  assert.equal(requestTimeout("9".repeat(400)), null);
+  for (const bad of [[], true, "ok", 42]) {
+    const r = await waitLoop({ totalS: 5, fetchImpl: async () => ({ ok: true, status: 200, statusText: "OK", json: async () => bad }), buildUrl: () => "x" });
+    assert.equal(r.code, 1, `non-object reply ${JSON.stringify(bad)}`);
+  }
+  // watchLoop: immediate, delayed satisfy, error return, thrown error, timeout.
+  assert.equal((await watchLoop({ totalS: 1, intervalMs: 10, check: () => ({ done: true, body: { n: 1 } }) })).code, 0);
+  let ticks = 0;
+  const delayed = await watchLoop({ totalS: 2, intervalMs: 15, check: () => ({ done: ++ticks >= 3, body: { ticks } }) });
+  assert.equal(delayed.code, 0);
+  assert.equal(delayed.body.ticks, 3);
+  assert.equal((await watchLoop({ totalS: 1, intervalMs: 10, check: () => ({ error: "nope", body: {} }) })).code, 1);
+  assert.equal((await watchLoop({ totalS: 1, intervalMs: 10, check: () => { throw new Error("boom"); } })).code, 1);
+  assert.equal((await watchLoop({ totalS: 0, intervalMs: 10, check: () => ({ done: false, body: { k: 1 } }) })).code, 2);
+});
+
+test("longPoll survives drained req streams and cancels immediately on client abort", async (t) => {
+  const json = (res, code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+  let drainedTicks = 0, abortTicks = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/drained") {
+      req.resume(); // emits req.close immediately while res is still open
+      longPoll(req, res, json, { timeoutS: 2, intervalMs: 25, check: () => ({ done: ++drainedTicks >= 3, body: { ticks: drainedTicks } }) });
+      return;
+    }
+    longPoll(req, res, json, { timeoutS: 10, intervalMs: 25, check: () => { abortTicks++; return { done: false, body: {} }; } });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const res = await fetch(`${base}/drained`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.status, "satisfied");
+  assert.equal(body.ticks, 3);
+
+  const ac = new AbortController();
+  const reqP = fetch(`${base}/abort`, { signal: ac.signal }).catch(() => "aborted");
+  await sleep(60);
+  ac.abort();
+  assert.equal(await reqP, "aborted");
+  await sleep(40);
+  const afterAbort = abortTicks;
+  await sleep(120);
+  assert.equal(abortTicks, afterAbort, "poll timer stopped after client disconnect");
+});
+
+test("file-watch races: atomic same-size spec rename, wave .tmp ignored, deleted task wait, empty --timeout", async () => {
+  // 1. scopeState invalidates cache on same-size, same-mtime atomic rename (inode changes).
+  const specDir = path.join(root, "specs-race");
+  fs.mkdirSync(specDir, { recursive: true });
+  const f = path.join(specDir, "s.md");
+  const baseDoc = (dec) => [
+    "---", "title: T", "---",
+    "### DEC-T-001 — Q", "", "```adjudication", "id: DEC-T-001", "kind: decision", "status: decided", `decision: ${dec}`, "```", "",
+    "### GEN-T-001 — G", "", "```adjudication", "id: GEN-T-001", "kind: general", "```", "",
+  ].join("\n");
+  fs.writeFileSync(f, baseDoc("keep"));
+  const fixedTime = fs.statSync(f).mtime;
+  const s1 = scopeState(specDir, "s");
+  const tmp = `${f}.tmp`;
+  fs.writeFileSync(tmp, baseDoc("file")); // exact same byte length as "keep"
+  fs.utimesSync(tmp, fixedTime, fixedTime);
+  fs.renameSync(tmp, f);
+  const s2 = scopeState(specDir, "s");
+  assert.notEqual(s2.etag, s1.etag, "inode change busts scopeCache even with identical size and mtime");
+
+  // 2. labelWaitState ignores .tmp files in waves/ and returns 404 when task disappears.
+  const tdir = path.join(root, "labels/ephemeral-task");
+  fs.mkdirSync(path.join(tdir, "waves"), { recursive: true });
+  fs.writeFileSync(path.join(tdir, "task.yaml"), "title: E\nlabels: [{id: a}]\n");
+  fs.writeFileSync(path.join(tdir, "items.jsonl"), '{"id":"i1","content":{"type":"text","body":"b"}}\n');
+  const e1 = labelWaitState({ id: "ephemeral-task", dir: tdir }, null).etag;
+  fs.writeFileSync(path.join(tdir, "waves", "wave-1.json.123.tmp"), "{}");
+  const e2 = labelWaitState({ id: "ephemeral-task", dir: tdir }, null).etag;
+  assert.equal(e2, e1, "temp wave file does not churn etag");
+
+  // 3. GET /api/task/:id/wait returns 404 if the task is deleted mid-wait.
+  const waiting = srv.get("/api/task/ephemeral-task/wait?until=done&timeout=10");
+  await sleep(150);
+  fs.rmSync(tdir, { recursive: true, force: true });
+  const gone = await waiting;
+  assert.equal(gone.status, 404);
+  assert.match(gone.body.error, /no longer exists/);
+
+  // 4. Empty --timeout is rejected by wait.js and labels.js wait.
+  const wEmpty = await run("wait.js", ["--url", srv.base, "--timeout", ""]);
+  assert.equal(wEmpty.status, 1);
+  assert.match(wEmpty.stderr, /bad --timeout/);
+  const lEmpty = await run("labels.js", ["wait", "demo-task", "--url", srv.base, "--until", "done", "--timeout", ""]);
+  assert.equal(lEmpty.status, 1);
+  assert.match(lEmpty.stderr, /bad --timeout/);
 });

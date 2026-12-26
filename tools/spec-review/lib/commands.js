@@ -216,7 +216,7 @@ function parsePage(ref) {
 
 async function wait(ref, o) {
   const bad = (message) => new CliError("usage", message, { next: "decision-mill wait --help" });
-  const totalS = parseDuration(o.timeout || "1h");
+  const totalS = parseDuration(o.timeout ?? "1h");
   if (totalS == null) throw bad(`bad --timeout '${o.timeout}' (want 90s, 15m, 3h or seconds)`);
   const remote = /^https?:\/\//i.test(ref) ? parsePage(ref) : null;
   const t = remote ? null : await targetOf(ref);

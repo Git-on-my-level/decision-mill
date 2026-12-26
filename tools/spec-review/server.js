@@ -58,7 +58,7 @@ const SPEC_SETS = (() => {
   }
   return out;
 })();
-const availableSets = () => SPEC_SETS.filter((s) => fs.existsSync(s.dir) && fs.statSync(s.dir).isDirectory());
+const availableSets = () => SPEC_SETS.filter((s) => { try { return fs.statSync(s.dir).isDirectory(); } catch { return false; } });
 
 function setFor(u) {
   const want = u.searchParams.get("set");
@@ -97,7 +97,7 @@ const cfgCache = new Map();
 function setConfig(set) {
   const file = path.join(set.dir, SET_CONFIG_FILE);
   let key = "-";
-  try { const st = fs.statSync(file); key = `${st.mtimeMs}:${st.size}`; } catch { /* absent */ }
+  try { const st = fs.statSync(file); key = `${st.ino}:${st.mtimeMs}:${st.size}`; } catch { /* absent */ }
   const hit = cfgCache.get(set.dir);
   if (hit && hit.key === key) return hit.value;
   const cfg = loadSpecSetConfig(set.dir);
@@ -172,7 +172,7 @@ function parseLineRanges(linesParam, totalLines) {
     ranges.push([from, to]);
   }
   ranges.sort((x, y) => x[0] - y[0]);
-  const beyond = linesParam.split(",").some((part) => Number(part.split("-").pop()) > totalLines);
+  const beyond = linesParam.split(",").some((part) => part.split("-").some((n) => Number(n) > totalLines));
   return { ranges, warning: beyond ? `lines ${linesParam} extend past end of file (${totalLines} lines) — spec may be stale` : undefined };
 }
 
@@ -200,7 +200,7 @@ function writeAllowed(req) {
   let oh;
   try { oh = new URL(origin).host; } catch { return "bad Origin header"; }
   const hosts = [req.headers.host, req.headers["x-forwarded-host"]].filter(Boolean)
-    .flatMap((h) => String(h).split(",")).map((h) => h.trim());
+    .flatMap((h) => String(h).split(",")).map((h) => h.trim().toLowerCase());
   if (hosts.includes(oh) || req.headers["tailscale-user-login"]) return null;
   return `cross-origin write refused (Origin ${oh})`;
 }
@@ -232,6 +232,7 @@ function readBody(req) {
         resolve(parsed);
       } catch (e) { reject(e); }
     });
+    req.on("close", () => { if (!done && !req.complete) fail(new HttpError(400, "request aborted")); });
     req.on("error", fail);
   });
 }
@@ -239,9 +240,8 @@ function readBody(req) {
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
 
 function serveStatic(res, filePath) {
-  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    res.writeHead(404); res.end("not found"); return;
-  }
+  try { if (!fs.statSync(filePath).isFile()) { res.writeHead(404); res.end("not found"); return; } }
+  catch { res.writeHead(404); res.end("not found"); return; }
   res.writeHead(200, { "content-type": MIME[path.extname(filePath)] || "application/octet-stream", "cache-control": "no-cache" });
   const stream = fs.createReadStream(filePath);
   stream.on("error", () => res.destroy());
@@ -250,9 +250,10 @@ function serveStatic(res, filePath) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const u = new URL(req.url, `http://localhost:${PORT}`);
-  const p = u.pathname;
   try {
+    let u;
+    try { u = new URL(req.url, `http://localhost:${PORT}`); } catch { throw new HttpError(400, "bad request URL"); }
+    const p = u.pathname;
     if (req.method === "POST") {
       const refused = writeAllowed(req);
       if (refused) return json(res, 403, { error: refused });
@@ -267,11 +268,14 @@ const server = http.createServer(async (req, res) => {
       // Everything the home screen shows: each spec set with its specs' tallies,
       // and each label task with this reviewer's progress.
       const sets = availableSets().map((set) => {
-        const specs = specFiles(set).map((f) => specSummary(set, f));
+        const specs = [];
+        let last = 0;
+        for (const f of specFiles(set)) {
+          try { specs.push(specSummary(set, f)); last = Math.max(last, fs.statSync(path.join(set.dir, f)).mtimeMs); }
+          catch (e) { if (e.code !== "ENOENT") throw e; }
+        }
         const sum = (k) => specs.reduce((a, s) => a + (s.counts[k] || 0), 0);
         const { cfg } = setConfig(set);
-        let last = 0;
-        for (const f of specFiles(set)) { try { last = Math.max(last, fs.statSync(path.join(set.dir, f)).mtimeMs); } catch { /* raced */ } }
         return { id: set.id, name: set.name, dir: set.dir, specs: specs.map((s) => ({ slug: s.slug, title: s.title, counts: s.counts })),
           counts: { decidable: sum("decidable"), decided: sum("decided"), open: sum("open"), deferred: sum("deferred"), team: sum("team"), needsMetrics: sum("needsMetrics") },
           instructions: Boolean(cfg.instructions), configErrors: cfg.errors.length,
@@ -319,7 +323,9 @@ const server = http.createServer(async (req, res) => {
       const results = [];
       outer: for (const set of availableSets()) for (const file of specFiles(set)) {
         const slug = file.replace(/\.md$/, "");
-        const { items } = parseSpec(fs.readFileSync(path.join(set.dir, file), "utf8"));
+        let raw;
+        try { raw = fs.readFileSync(path.join(set.dir, file), "utf8"); } catch (e) { if (e.code === "ENOENT") continue; throw e; }
+        const { items } = parseSpec(raw);
         for (const it of items) {
           const hay = [it.id, it.title, it.meta.explanation, it.meta.decision_detail, it.prose,
             ...((it.meta.notes || []).map((n) => n && n.text))].filter(Boolean).join("\n");
@@ -371,7 +377,7 @@ const server = http.createServer(async (req, res) => {
       if (!specFiles(set).includes(`${slug}.md`)) return json(res, 404, { error: "unknown spec" });
       const file = path.join(set.dir, `${slug}.md`);
       const body = await readBody(req);
-      const by = String(body.by || reviewerFor(req)).slice(0, 64);
+      const by = String((typeof body.by === "string" && body.by.trim()) || reviewerFor(req)).slice(0, 64);
       const now = new Date();
       const stamp = localStamp(now);
       const text = fs.readFileSync(file, "utf8");
@@ -420,10 +426,11 @@ const server = http.createServer(async (req, res) => {
           meta.notes.push({ at: stamp, by, text: "decision cleared" });
         });
       } else if (body.action === "note") {
-        if (!body.text) return json(res, 400, { error: "text required" });
+        const noteText = body.text != null && typeof body.text !== "object" ? String(body.text) : "";
+        if (!noteText.trim()) return json(res, 400, { error: "text required" });
         updated = updateItem(text, id, (meta) => {
           meta.notes = meta.notes || [];
-          meta.notes.push({ at: stamp, by, text: String(body.text) });
+          meta.notes.push({ at: stamp, by, text: noteText });
         });
       } else if (body.action === "status") {
         const allowed = new Set(["open", "decided", "needs-metrics", "team"]);
@@ -469,22 +476,25 @@ const server = http.createServer(async (req, res) => {
         if (body.id != null && id !== String(body.id)) return json(res, 400, { error: "url id and body id disagree" });
         if (existing.some((it) => it.id === id)) return json(res, 409, { error: `item ${id} already exists` });
         if (!NEW_ID_RE.test(id)) return json(res, 400, { error: "malformed id (want DIV|INV|FC|UNK|FEAT|DEC|GEN-<CAP>-<NNN>)" });
-        if (!body.title || !body.meta || typeof body.meta !== "object" || Array.isArray(body.meta)) {
+        const title = body.title != null && typeof body.title !== "object" ? String(body.title).trim() : "";
+        if (!title || !body.meta || typeof body.meta !== "object" || Array.isArray(body.meta)) {
           return json(res, 400, { error: "title and meta required" });
         }
+        if (/[\r\n]/.test(title)) return json(res, 400, { error: "title must be a single line" });
+        if (body.meta.id != null && String(body.meta.id) !== id) return json(res, 400, { error: "url id and meta.id disagree" });
         if (body.meta.notes != null && !Array.isArray(body.meta.notes)) {
           return json(res, 400, { error: "meta.notes must be a list" });
         }
         const gen = existing.find((it) => (it.meta || {}).kind === "general");
         if (!gen) return json(res, 500, { error: "spec has no GEN item to anchor insertion" });
-        const meta = { id, ...body.meta };
+        const meta = { ...body.meta, id };
         meta.notes = meta.notes ? [...meta.notes] : [];
         meta.notes.push({ at: stamp, by, text: "item proposed" });
         const yamlText = dumpMeta(meta);
         const lines = text.split("\n");
         let offset = 0;
         for (let i = 0; i < gen.headingLine; i++) offset += lines[i].length + 1;
-        const block = `### ${id} — ${String(body.title)}\n\n\`\`\`adjudication\n${yamlText}\`\`\`\n\n${String(body.prose || "").trim()}\n\n`;
+        const block = `### ${id} — ${title}\n\n\`\`\`adjudication\n${yamlText}\`\`\`\n\n${String(body.prose || "").trim()}\n\n`;
         const candidate = text.slice(0, offset) + block + text.slice(offset);
         const check = validateSpecText(candidate, slug, sc.opts);
         if (check.errors.length) return json(res, 400, { error: `refused — result would not validate: ${check.errors.join("; ")}` });
@@ -497,7 +507,8 @@ const server = http.createServer(async (req, res) => {
         // never leave a spec file truncated.
         const tmp = `${file}.tmp-${process.pid}`;
         fs.writeFileSync(tmp, updated);
-        fs.renameSync(tmp, file);
+        try { fs.renameSync(tmp, file); }
+        catch (e) { try { fs.unlinkSync(tmp); } catch { /* already gone */ } throw e; }
       }
       const { items } = parseSpec(updated);
       const item = items.find((it) => it.id === id);
@@ -511,19 +522,22 @@ const server = http.createServer(async (req, res) => {
       // global roots apply.
       const roots = u.searchParams.get("set") ? setConfig(setFor(u)).roots : LOCATOR_ROOTS;
       const { scheme, rel, abs, root } = resolveLocator(locator, roots);
-      if (!fs.existsSync(abs)) {
-        return json(res, 404, { error: `not found in ${scheme}: checkout (${root}): ${rel}`, rel, suggestions: suggestLocators(scheme, root, rel) });
+      let stat;
+      try { stat = fs.statSync(abs); } catch (e) {
+        if (e.code === "ENOENT") return json(res, 404, { error: `not found in ${scheme}: checkout (${root}): ${rel}`, rel, suggestions: suggestLocators(scheme, root, rel) });
+        throw e;
       }
-      const stat = fs.statSync(abs);
       if (stat.isDirectory()) {
+        const baseRel = rel.replace(/\/+$/, "");
         const names = fs.readdirSync(abs).sort();
         const entries = names.slice(0, 200).map((name) => {
           let dir = false;
           try { dir = fs.statSync(path.join(abs, name)).isDirectory(); } catch { /* broken symlink */ }
-          return { name, dir, locator: `${scheme}:${rel}/${name}` };
+          return { name, dir, locator: `${scheme}:${baseRel ? `${baseRel}/${name}` : name}` };
         });
         return json(res, 200, { locator, rel, directory: true, entries, truncated: names.length > entries.length });
       }
+      if (!stat.isFile()) return json(res, 400, { error: "not a regular file" });
       if (stat.size > 5e6) return json(res, 413, { error: "file too large" });
       const raw = fs.readFileSync(abs, "utf8");
       const all = raw.split("\n");

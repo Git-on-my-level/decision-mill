@@ -317,3 +317,81 @@ test("evaluateStandin routes null confidence to mid (not 0/low) and wavesResults
     assert.ok(w.some((x) => /quota\.a/.test(x)));
   } finally { fs.rmSync(path.dirname(dir), { recursive: true, force: true }); }
 });
+
+test("waves.accept invalid boolean/non-numeric/out-of-range values fall back to 0.85 and serialize cleanly (F1)", () => {
+  for (const bad of [true, false, "", "   ", "high", [], 0, -0.1, 1.5, NaN]) {
+    const e = [], w = [];
+    const cfg = normalizeWaves({ accept: bad }, "t", e, w);
+    assert.deepEqual(e, [], `accept=${JSON.stringify(bad)} should warn, not error`);
+    assert.ok(w.some((x) => /waves\.accept/.test(x)), `accept=${JSON.stringify(bad)} should warn`);
+    assert.equal(cfg.accept, 0.85, `accept=${JSON.stringify(bad)} falls back to 0.85`);
+    assert.equal(JSON.parse(JSON.stringify(cfg)).accept, 0.85, "never serializes as null");
+  }
+  for (const [raw, want] of [[null, 0.85], [undefined, 0.85], [0.9, 0.9], ["0.9", 0.9], [1, 1]]) {
+    const e = [], w = [];
+    const cfg = normalizeWaves(raw === undefined ? {} : { accept: raw }, "t", e, w);
+    assert.deepEqual(w, [], `valid accept=${JSON.stringify(raw)} emits no warnings`);
+    assert.equal(cfg.accept, want);
+  }
+  const waves = [{
+    wave: 2, strategy: "random",
+    items: [
+      { id: "r1", prediction: { label: "keep", confidence: 0.9 } },
+      { id: "r2", prediction: { label: "keep", confidence: 0.9 } },
+    ],
+  }];
+  const allMatch = new Map([["r1", { label: "keep" }], ["r2", { label: "keep" }]]);
+  const halfMatch = new Map([["r1", { label: "keep" }], ["r2", { label: "noise" }]]);
+  // Both normalized and direct unnormalized task.waves with invalid accept evaluate against 0.85.
+  const normTask = normalizeTask({ ...TASK, waves: { accept: true } }, "t").task;
+  for (const taskObj of [normTask, { ...normTask, waves: { accept: true } }, { ...normTask, waves: { accept: NaN } }]) {
+    const evOk = evaluateStandin({ task: taskObj, waves, human: allMatch });
+    assert.equal(evOk.accept, 0.85);
+    assert.equal(evOk.verdict, "accepted");
+    assert.equal(JSON.parse(JSON.stringify(evOk)).accept, 0.85);
+    const evNo = evaluateStandin({ task: taskObj, waves, human: halfMatch });
+    assert.equal(evNo.verdict, "rejected");
+  }
+});
+
+test("waves hardening: non-mapping configs, malformed wave files, removed wave items, and human-file guard", () => {
+  const e1 = [], w1 = [];
+  assert.equal(normalizeWaves(new Date("2026-01-01"), "t", e1, w1), null);
+  assert.ok(e1.some((x) => /must be a mapping/.test(x)));
+  const e2 = [], w2 = [];
+  const cfg = normalizeWaves({ middle: ["bad"], standin: "   ", reviewer: "   ", first: { quota: { a: "   ", b: [] } } }, "t", e2, w2);
+  assert.equal(cfg.standin, "opus-standin");
+  assert.equal(cfg.reviewer, null);
+  assert.ok(w2.some((x) => /waves\.middle must be a mapping/.test(x)));
+  assert.ok(w2.some((x) => /quota\.a/.test(x)));
+  assert.ok(w2.some((x) => /quota\.b/.test(x)));
+
+  const { dir, task, items } = mkTaskDir({ size: 2, count: 2 });
+  try {
+    // Malformed wave item missing id is rejected by readWaves.
+    fs.mkdirSync(path.join(dir, "waves"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "waves", "wave-1.json"), JSON.stringify({ wave: 1, items: [{ id: "a0" }, {}] }));
+    assert.ok(readWaves(dir).errors.some((x) => /item missing id/.test(x)));
+
+    // Removed item in frozen wave 1 does not deadlock waveStatus or nextWave.
+    fs.writeFileSync(path.join(dir, "waves", "wave-1.json"), JSON.stringify({ wave: 1, strategy: "stratified", items: [{ id: "a0" }, { id: "removed-item" }] }));
+    writeRows(dir, "david", [humanLabel("a0", "keep", 1)]);
+    const unl = items.filter((it) => it.id !== "a0");
+    writeRows(dir, "opus-standin", unl.map((it, i) => ({ item_id: it.id, label: "keep", confidence: 0.9, source: "model-standin", at: at(20 + i) })));
+    const labels = readTaskLabels(dir);
+    const { waves } = readWaves(dir);
+    const st = waveStatus({ task, items, waves, labels, reviewer: "david" });
+    assert.equal(st.state, "inferring");
+    assert.equal(st.waves[0].size, 1);
+    assert.equal(st.waves[0].labeled, 1);
+    const nw = nextWave({ dir, task, items, labels, reviewer: "david", opts: { dryRun: true } });
+    assert.ok(!nw.error, nw.error);
+    assert.equal(nw.wave.wave, 2);
+
+    // prepareStandinRows refuses a file containing undone human rows (even when label is null).
+    writeRows(dir, "undone-human", [humanLabel("a1", "keep", 2), { item_id: "a1", label: null, source: "human", at: at(3) }]);
+    const labels2 = readTaskLabels(dir);
+    const err = prepareStandinRows({ task, items, labels: labels2, human: new Map(), buildRow, reviewer: "undone-human", rows: [{ item_id: "a2", label: "keep" }] });
+    assert.match(err.error, /holds human labels/);
+  } finally { fs.rmSync(path.dirname(dir), { recursive: true, force: true }); }
+});
