@@ -358,4 +358,19 @@ test("file-watch races: atomic same-size spec rename, wave .tmp ignored, deleted
   const lEmpty = await run("labels.js", ["wait", "demo-task", "--url", srv.base, "--until", "done", "--timeout", ""]);
   assert.equal(lEmpty.status, 1);
   assert.match(lEmpty.stderr, /bad --timeout/);
+
+  // 5. Missing --timeout value at end of argv fails cleanly; --flag=value works in labels.js wait.
+  const wMissing = await run("wait.js", ["--url", srv.base, "--timeout"]);
+  assert.equal(wMissing.status, 1);
+  assert.match(wMissing.stderr, /bad --timeout/);
+  const lMissing = await run("labels.js", ["wait", "demo-task", "--url", srv.base, "--until", "done", "--timeout"]);
+  assert.equal(lMissing.status, 1);
+  assert.match(lMissing.stderr, /bad --timeout/);
+  const lEq = await run("labels.js", ["wait", "demo-task", `--url=${srv.base}`, "--until=labeled:99", "--timeout=1s"]);
+  assert.equal(lEq.status, 1);
+  assert.match(lEq.stderr, /can never hold/);
+
+  // 6. Vanished specs directory raises 404 in scopeState (so /api/specs/wait returns 404, not 500).
+  const goneDir = path.join(root, "gone-specs");
+  assert.throws(() => scopeState(goneDir, null), (e) => e.code === 404);
 });

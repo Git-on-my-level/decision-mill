@@ -109,3 +109,19 @@ test("a single version has nothing to disagree with, so nothing is marked", () =
   assert.deepEqual(oddWords(a[0]), []);
   assert.deepEqual(a[0].same, []);
 });
+
+test("huge diverging variants stay bounded and preserve shared prefix/suffix matches", () => {
+  const pre = "intro word ".repeat(20);
+  const suf = " closing word".repeat(20);
+  const a = pre + Array.from({ length: 2200 }, (_, i) => `alpha${i}`).join(" ") + suf;
+  const b = pre + Array.from({ length: 2200 }, (_, i) => `beta${i}`).join(" ") + suf;
+  const t0 = Date.now();
+  const res = V.analyze([{ id: "A", text: a }, { id: "B", text: b }]);
+  assert.ok(Date.now() - t0 < 2000, "bounded LCS avoids quadratic freeze");
+  assert.equal(res[0].words, 2280);
+  // Shared prefix/suffix words are not marked odd; diverging middle words are.
+  const odd0 = oddWords(res[0]);
+  assert.equal(odd0.length, 2200);
+  assert.equal(odd0[0], "alpha0");
+  assert.equal(odd0[odd0.length - 1], "alpha2199");
+});

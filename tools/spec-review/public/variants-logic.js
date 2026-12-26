@@ -27,20 +27,31 @@ function tokenize(text) {
 }
 
 // Longest common subsequence of two key arrays; returns the matched index pairs.
+// Common prefix/suffix are trimmed first; a middle larger than MAX_CELLS skips
+// the O(n·m) table so huge transcripts never freeze or OOM the tab.
+const MAX_CELLS = 4_000_000;
 function lcsPairs(a, b) {
-  const n = a.length, m = b.length;
-  if (!n || !m) return [];
-  const w = m + 1;
-  const dp = new Uint16Array((n + 1) * w);
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
-    dp[i * w + j] = a[i] === b[j] ? dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+  if (!a.length || !b.length) return [];
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+  let suf = 0;
+  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
   const pairs = [];
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) { pairs.push([i, j]); i++; j++; }
-    else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) i++;
-    else j++;
+  for (let i = 0; i < pre; i++) pairs.push([i, i]);
+  const n = a.length - pre - suf, m = b.length - pre - suf;
+  if (n > 0 && m > 0 && n * m <= MAX_CELLS) {
+    const w = m + 1;
+    const dp = new Uint32Array((n + 1) * w);
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+      dp[i * w + j] = a[pre + i] === b[pre + j] ? dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (a[pre + i] === b[pre + j]) { pairs.push([pre + i, pre + j]); i++; j++; }
+      else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) i++;
+      else j++;
+    }
   }
+  for (let k = suf - 1; k >= 0; k--) pairs.push([a.length - 1 - k, b.length - 1 - k]);
   return pairs;
 }
 

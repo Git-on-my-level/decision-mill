@@ -20,11 +20,16 @@ import url from "node:url";
 
 export function sessionFiles(inputs) {
   const out = [];
+  const seenDirs = new Set();
   const walk = (p) => {
     let st;
     try { st = fs.statSync(p); } catch { return; }
     if (st.isFile()) { if (p.endsWith(".jsonl")) out.push(p); return; }
     if (!st.isDirectory()) return;
+    let real;
+    try { real = fs.realpathSync(p); } catch { return; }
+    if (seenDirs.has(real)) return;
+    seenDirs.add(real);
     let names = [];
     try { names = fs.readdirSync(p).sort(); } catch { return; }
     for (const name of names) if (name !== "tool-results") walk(path.join(p, name));
@@ -52,14 +57,17 @@ export function harvest(files, toolRe) {
       const parts = rec?.message?.content;
       if (!Array.isArray(parts)) continue;
       for (const part of parts) {
-        if (part?.type === "tool_use") {
+        if (part?.type === "tool_use" && part.id != null) {
           toolRe.lastIndex = 0;
           if (toolRe.test(part.name || "")) calls.set(part.id, { tool: part.name, input: part.input });
         }
         if (part?.type !== "tool_result" || !calls.has(part.tool_use_id)) continue;
         let text = resultText(part.content);
         const spill = text.match(SPILL);
-        if (spill && fs.existsSync(spill[1])) text = fs.readFileSync(spill[1], "utf8");
+        if (spill) {
+          try { if (fs.statSync(spill[1]).isFile()) text = fs.readFileSync(spill[1], "utf8"); }
+          catch { /* keep inline text */ }
+        }
         let result = text;
         try { result = JSON.parse(text); } catch { /* keep text */ }
         const call = calls.get(part.tool_use_id);
@@ -72,9 +80,11 @@ export function harvest(files, toolRe) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(url.fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
+  const usage = "usage: node harvest.js --tool <regex> <session.jsonl|dir>... > raw.jsonl";
+  if (args.includes("--help") || args.includes("-h")) { console.log(usage); process.exit(0); }
   const i = args.indexOf("--tool");
   if (i < 0 || !args[i + 1] || args.length < 3) {
-    console.error("usage: node harvest.js --tool <regex> <session.jsonl|dir>... > raw.jsonl");
+    console.error(usage);
     process.exit(2);
   }
   let re;

@@ -189,6 +189,7 @@ function showView(mode) {
   $("#bucket-totals").hidden = mode !== "spec";
   document.body.dataset.mode = mode;
   if (mode !== "spec") Spec.close();
+  if (mode !== "label") Label.close?.();
   setDrawer(false);
   App.dock(null);
   for (const a of $$("#nav a")) {

@@ -11,6 +11,7 @@
 // It never rewrites its input: write to a new file, check it in the UI, then
 // swap the files yourself. Labels reference item ids, which are kept, so
 // existing labels stay attached.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import url from "node:url";
@@ -29,22 +30,36 @@ export function convertJsonl(text) {
   return { text: lines.length ? `${lines.join("\n")}\n` : "", converted, kept };
 }
 
+function samePath(a, b) {
+  const ra = path.resolve(a), rb = path.resolve(b);
+  if (ra === rb) return true;
+  try { return fs.realpathSync(ra) === fs.realpathSync(rb); } catch { return false; }
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(url.fileURLToPath(import.meta.url));
 if (isMain) {
   const args = process.argv.slice(2);
-  const oi = args.indexOf("--out");
-  const out = oi !== -1 ? args[oi + 1] : null;
-  const input = args.find((a, i) => !a.startsWith("--") && (oi === -1 || i !== oi + 1));
-  if (!input || args.includes("--help") || args.includes("-h") || (oi !== -1 && !out)) {
-    console.error("usage: node scripts/transcript-to-pair.js <items.jsonl | -> [--out FILE]");
+  const usage = "usage: node scripts/transcript-to-pair.js <items.jsonl | -> [--out FILE]";
+  if (args.includes("--help") || args.includes("-h")) { console.log(usage); process.exit(0); }
+  const oi = args.findIndex((a) => a === "--out" || a.startsWith("--out="));
+  const out = oi === -1 ? null : args[oi].startsWith("--out=") ? args[oi].slice("--out=".length) : args[oi + 1] ?? "";
+  const input = args.find((a, i) => !a.startsWith("--") && (oi === -1 || args[oi].startsWith("--out=") || i !== oi + 1));
+  if (!input || (oi !== -1 && (!out || out.startsWith("--")))) {
+    console.error(usage);
     process.exit(input ? 2 : 1);
   }
-  if (out && input !== "-" && path.resolve(out) === path.resolve(input)) {
+  if (out && input !== "-" && samePath(out, input)) {
     console.error("refusing to overwrite the input; write to a new file and swap it yourself");
     process.exit(2);
   }
-  const text = fs.readFileSync(input === "-" ? 0 : input, "utf8");
+  let text;
+  try { text = fs.readFileSync(input === "-" ? 0 : input, "utf8"); }
+  catch (e) { console.error(`transcript-to-pair: cannot read ${input}: ${e.message}`); process.exit(1); }
   const res = convertJsonl(text);
-  if (out) fs.writeFileSync(out, res.text); else process.stdout.write(res.text);
+  if (out) {
+    const tmp = `${out}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+    try { fs.writeFileSync(tmp, res.text); fs.renameSync(tmp, out); }
+    catch (e) { try { fs.unlinkSync(tmp); } catch { /* already gone */ } console.error(`transcript-to-pair: cannot write ${out}: ${e.message}`); process.exit(1); }
+  } else process.stdout.write(res.text);
   console.error(`transcript-to-pair: ${res.converted} converted, ${res.kept} unchanged`);
 }

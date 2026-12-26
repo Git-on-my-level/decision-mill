@@ -6,7 +6,10 @@
 "use strict";
 (() => {
 
-const num = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+const num = (v) => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
 const segStart = (s) => num(s && s.start) ?? 0;
 const segEnd = (s) => Math.max(segStart(s), num(s && s.end) ?? segStart(s));
 
@@ -63,7 +66,7 @@ function extents(c) {
     if (start == null && fromSegs) start = fromSegs[0];
     if (start == null) continue;
     const dur = num(side.duration_s);
-    const end = dur != null ? start + dur : fromSegs ? Math.max(fromSegs[1], start) : start;
+    const end = dur != null ? Math.max(start, start + dur) : fromSegs ? Math.max(fromSegs[1], start) : start;
     out[id] = { start, end };
   }
   return out;

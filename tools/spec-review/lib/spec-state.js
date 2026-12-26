@@ -8,7 +8,10 @@ import { etagOf } from "./wait.js";
 
 export function specFiles(dir) {
   return fs.readdirSync(dir)
-    .filter((f) => f.endsWith(".md") && !EXCLUDED.has(f))
+    .filter((f) => {
+      if (!f.endsWith(".md") || EXCLUDED.has(f)) return false;
+      try { return fs.statSync(path.join(dir, f)).isFile(); } catch { return false; }
+    })
     .sort();
 }
 
@@ -43,7 +46,13 @@ export function specSummary(dir, file) {
 // content hash, recomputed only when a file's stat changes.
 const scopeCache = new Map();
 export function scopeState(dir, slug) {
-  const files = slug ? specFiles(dir).filter((f) => f === `${slug}.md`) : specFiles(dir);
+  let allFiles;
+  try { allFiles = specFiles(dir); }
+  catch (e) {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") throw Object.assign(new Error("specs directory no longer exists"), { code: 404 });
+    throw e;
+  }
+  const files = slug ? allFiles.filter((f) => f === `${slug}.md`) : allFiles;
   if (slug && !files.length) throw Object.assign(new Error(`unknown spec '${slug}'`), { code: 404 });
   const statEntries = [];
   for (const f of files) {

@@ -24,7 +24,9 @@ export function runValidate({ specs = [], labels = [], locators = false, strict 
   const warn = (where, message) => problems.push({ level: "warning", in: where, message });
   const missingRoots = new Set();
   for (const dir of specs) {
-    if (!fs.existsSync(dir)) { say(`FAIL specs dir not found: ${dir}`); error(dir, "specs dir not found"); continue; }
+    let isDir = false;
+    try { isDir = fs.statSync(dir).isDirectory(); } catch { /* missing */ }
+    if (!isDir) { say(`FAIL specs dir not found: ${dir}`); error(dir, "specs dir not found"); continue; }
     const cfg = loadSpecSetConfig(dir);
     const roots = rootsForSet(cfg);
     const opts = { schemes: Object.keys(roots), decisions: cfg.customDecisions ? cfg.decisions : null, setDecisions: cfg.decisions, options: cfg.options };
@@ -47,7 +49,7 @@ export function runValidate({ specs = [], labels = [], locators = false, strict 
     }
     const existsIn = (scheme, rel) => {
       const root = roots[scheme];
-      if (!root || !rel || rel.startsWith("/") || rel.startsWith("\\") || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return false;
+      if (!root || !rel || rel.includes("\0") || rel.startsWith("/") || rel.startsWith("\\") || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return false;
       const base = path.resolve(root);
       if (!fs.existsSync(base)) return false;
       const abs = path.resolve(base, rel);

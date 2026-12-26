@@ -51,3 +51,31 @@ test("harvest handles /g regexes without skipping calls, and CLI validates --too
     assert.match(bad.stderr, /invalid --tool regex/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("harvest resists symlink cycles, directory spill paths, missing tool_use ids, and handles --help", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harvest-hard-"));
+  try {
+    const sub = path.join(dir, "sub");
+    fs.mkdirSync(sub);
+    fs.symlinkSync(dir, path.join(sub, "loop"));
+    const spillDir = path.join(dir, "not-a-file.txt");
+    fs.mkdirSync(spillDir);
+    const file = path.join(dir, "s.jsonl");
+    const lines = [
+      { message: { content: [{ type: "tool_use", name: "mcp__fetch", input: {} }] } },
+      { message: { content: [{ type: "tool_result", content: "orphan" }] } },
+      { message: { content: [{ type: "tool_use", id: "t1", name: "mcp__fetch", input: { a: 1 } }] } },
+      { message: { content: [{ type: "tool_result", tool_use_id: "t1", content: `Full output saved to: ${spillDir}` }] } },
+    ];
+    fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    const files = sessionFiles([dir]);
+    assert.deepEqual(files, [file]);
+    const rows = harvest(files, /mcp__fetch/);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].tool_use_id, "t1");
+    assert.match(String(rows[0].result), /Full output saved to/);
+    const help = spawnSync(process.execPath, ["harvest.js", "--help"], { cwd: TOOL, encoding: "utf8" });
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /^usage: node harvest\.js/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

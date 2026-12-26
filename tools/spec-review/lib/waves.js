@@ -26,7 +26,7 @@ import { hash32, orderItems, stratumOf } from "./rounds.js";
 import { wilson } from "./stats.js";
 import { safeReviewer } from "./labelstore.js";
 
-export const WAVE_STRATEGIES = new Set(["stratified", "proportional", "random"]);
+const WAVE_STRATEGIES = new Set(["stratified", "proportional", "random"]);
 const numOrNaN = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
 const isMap = (v) => v != null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !ArrayBuffer.isView(v);
 const validAccept = (v) => { const n = v == null ? 0.85 : numOrNaN(v); return n > 0 && n <= 1 ? n : 0.85; };
@@ -99,8 +99,8 @@ function lookup(map, s) {
 
 // ---------- files ----------
 
-export const wavesDir = (taskDir) => path.join(taskDir, "waves");
-export const waveFile = (taskDir, n) => path.join(wavesDir(taskDir), `wave-${n}.json`);
+const wavesDir = (taskDir) => path.join(taskDir, "waves");
+const waveFile = (taskDir, n) => path.join(wavesDir(taskDir), `wave-${n}.json`);
 
 // Frozen waves in order. Bad files are reported, never fatal.
 export function readWaves(taskDir) {
@@ -278,7 +278,7 @@ function scoreBin(it, task) {
 }
 
 // Waves 2..n-1: where another human label teaches the stand-in the most.
-export function selectTargetedWave({ items, task, cfg, labeledIds, inWave, standin, modelVerdicts, size, waveNo }) {
+function selectTargetedWave({ items, task, cfg, labeledIds, inWave, standin, modelVerdicts, size, waveNo }) {
   const abstainIds = new Set(task.labels.filter(isAbstain).map((l) => l.id));
   const seed = `${cfg.seed}|wave${waveNo}`;
   const pool = hashOrder(items.filter((it) => !labeledIds.has(it.id) && !inWave.has(it.id)), seed);
@@ -334,7 +334,7 @@ export function selectTargetedWave({ items, task, cfg, labeledIds, inWave, stand
 
 // The last wave: a uniform random sample of what the stand-in labeled, so its
 // agreement estimates the stand-in's accuracy on the items it fills.
-export function selectRandomWave({ items, cfg, labeledIds, inWave, size, waveNo }) {
+function selectRandomWave({ items, cfg, labeledIds, inWave, size, waveNo }) {
   const pool = items.filter((it) => !labeledIds.has(it.id) && !inWave.has(it.id));
   return groupLimited(hashOrder(pool, `${cfg.seed}|wave${waveNo}`), cfg.group_by).slice(0, size).map((it) => ({ id: it.id, reason: "random" }));
 }

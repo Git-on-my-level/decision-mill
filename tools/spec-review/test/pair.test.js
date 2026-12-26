@@ -232,3 +232,49 @@ test("pairProblems flags boolean numeric fields and backslash audio.src traversa
   assert.ok(problems.some((p) => /audio\.offset_s must be a number/.test(p)));
   assert.ok(problems.some((p) => /have no start time/.test(p)));
 });
+
+test("Pass 5 pair hardening: whitespace/array numeric guards, negative duration clamp, and script CLI symlink/--help guards", () => {
+  const problems = pairProblems({
+    sides: [{ id: "A", duration_s: "   ", start: [] }, { id: "B" }],
+    segments: [{ side: "A", start: "   ", text: "hi" }],
+  });
+  assert.ok(problems.some((p) => /duration_s must be a number/.test(p)));
+  assert.ok(problems.some((p) => /start must be a number/.test(p)));
+  assert.ok(problems.some((p) => /have no start time/.test(p)));
+
+  // PairLogic rejects boolean/whitespace/array numbers and clamps negative duration_s.
+  const ex = P.extents({
+    sides: [
+      { id: "A", start: 10, duration_s: -5 },
+      { id: "B", start: false, duration_s: "   " },
+    ],
+    segments: [{ side: "B", start: 20, end: 30, text: "hi" }],
+  });
+  assert.deepEqual(ex.A, { start: 10, end: 10 });
+  assert.deepEqual(ex.B, { start: 20, end: 30 });
+
+  const dir = tmpdir();
+  try {
+    const script = path.join(TOOL, "scripts/transcript-to-pair.js");
+    const help = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /^usage: node scripts\/transcript-to-pair\.js/);
+
+    const src = path.join(dir, "items.jsonl");
+    const link = path.join(dir, "same-link.jsonl");
+    fs.writeFileSync(src, `${JSON.stringify(legacy)}\n`);
+    fs.symlinkSync(src, link);
+    const refuseLink = spawnSync(process.execPath, [script, src, "--out", link], { encoding: "utf8" });
+    assert.equal(refuseLink.status, 2);
+    assert.match(refuseLink.stderr, /refusing to overwrite/);
+
+    const outEq = path.join(dir, "out.jsonl");
+    const okEq = spawnSync(process.execPath, [script, src, `--out=${outEq}`], { encoding: "utf8" });
+    assert.equal(okEq.status, 0, okEq.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(outEq, "utf8").trim()).content.type, "pair");
+
+    const missing = spawnSync(process.execPath, [script, path.join(dir, "nope.jsonl")], { encoding: "utf8" });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /cannot read/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

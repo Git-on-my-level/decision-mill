@@ -83,3 +83,19 @@ test("normalizeTask rejects array/Date root and preserves falsy scalar ids; pars
   assert.ok(parsed.warnings.some((w) => /bad1: model '0' score '' is not a number/.test(w)));
   assert.ok(parsed.warnings.some((w) => /bad2: model '0' score 'false' is not a number/.test(w)));
 });
+
+test("normalizeTask warns and nulls invalid model thresholds; parseItems flags whitespace/array scores", () => {
+  for (const bad of ["", "   ", false, [], "high"]) {
+    const { task, warnings } = normalizeTask({ labels: [{ id: "keep" }], models: [{ id: "m", score_path: "hidden.s", threshold: bad }] }, "t");
+    assert.equal(task.models[0].threshold, null, `threshold=${JSON.stringify(bad)}`);
+    assert.ok(warnings.some((w) => /model 'm': threshold/.test(w)), `threshold=${JSON.stringify(bad)}`);
+  }
+  const { task } = normalizeTask({ labels: [{ id: "keep" }], models: [{ id: "m", score_path: "hidden.s", threshold: 0 }] }, "t");
+  assert.equal(task.models[0].threshold, 0);
+  const parsed = parseItems([
+    JSON.stringify({ id: "ws", content: { type: "text", body: "a" }, hidden: { s: "   " } }),
+    JSON.stringify({ id: "arr", content: { type: "text", body: "a" }, hidden: { s: [0.5] } }),
+  ].join("\n"), task);
+  assert.ok(parsed.warnings.some((w) => /ws: model 'm' score/.test(w)));
+  assert.ok(parsed.warnings.some((w) => /arr: model 'm' score/.test(w)));
+});

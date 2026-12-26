@@ -95,6 +95,11 @@ test("the page ships the phone layout: safe areas, 16px fields, and the helpers 
   assert.match(phone, /input, textarea, select[^{]*\{ font-size: 16px !important; \}/, "iOS does not zoom into fields");
   assert.match(css, /env\(safe-area-inset-bottom\)/);
   assert.doesNotMatch(css, /^\.note \{/m, "the label note style is scoped, not a bare .note");
+  assert.doesNotMatch(css, /var\(--(?:pair-a|pair-b|fg)\b/, "no references to undefined CSS variables");
+  const shellJs = fs.readFileSync(path.join(TOOL, "public/shell.js"), "utf8");
+  const labelJs = fs.readFileSync(path.join(TOOL, "public/label.js"), "utf8");
+  assert.match(shellJs, /if \(mode !== "label"\) Label\.close\?\.\(\)/);
+  assert.match(labelJs, /App\.mode !== "label"/);
 });
 
 test("summaryPlacement: a comparison always leads the card, a transcript sits behind its summary", () => {

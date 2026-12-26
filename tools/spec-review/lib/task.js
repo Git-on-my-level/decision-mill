@@ -16,10 +16,11 @@ import { httpUrl, shown } from "./url.js";
 import { normalizeCommentTags } from "./comments.js";
 import { normalizeLifecycle, normalizePurpose, ARCHIVE_DIR } from "./lifecycle.js";
 
-export const CONTENT_TYPES = new Set(["transcript", "markdown", "text", "proposal", "pair", "variants", "speaker_group"]);
-export const FIELD_TYPES = new Set(["checkbox", "choice", "text"]);
+const CONTENT_TYPES = new Set(["transcript", "markdown", "text", "proposal", "pair", "variants", "speaker_group"]);
+const FIELD_TYPES = new Set(["checkbox", "choice", "text"]);
 // Keys the shared keyboard model owns in label mode; a task may not bind them.
-export const RESERVED_KEYS = new Set(["j", "k", "u", "n", "e", "?", "/", " ", "arrowleft", "arrowright", "escape", "enter"]);
+const RESERVED_KEYS = new Set(["j", "k", "u", "n", "e", "?", "/", " ", "arrowleft", "arrowright", "escape", "enter"]);
+const numOrNaN = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
 
 export const isAbstain = (label) => Boolean(label && (label.abstain === true || label.id === "unsure"));
 
@@ -136,7 +137,13 @@ export function normalizeTask(raw, dirName) {
     if (m.positive_label != null && !t.labels.some((l) => l.id === String(m.positive_label))) {
       warnings.push(`model '${m.id}': positive_label '${m.positive_label}' is not a label id`);
     }
-    t.models.push({ ...m, id: String(m.id), threshold: m.threshold == null ? null : Number(m.threshold) });
+    let threshold = null;
+    if (m.threshold != null) {
+      const th = numOrNaN(m.threshold);
+      if (Number.isFinite(th)) threshold = th;
+      else warnings.push(`model '${m.id}': threshold '${m.threshold}' is not a number`);
+    }
+    t.models.push({ ...m, id: String(m.id), threshold });
   }
   return { task: t, errors, warnings };
 }
@@ -179,7 +186,7 @@ export function parseItems(text, task) {
       const v = getPath(it, m.verdict_path);
       if (v != null && labelIds.size && !labelIds.has(String(v))) warnings.push(`${it.id}: model '${m.id}' verdict '${v}' is not a label id`);
       const s = getPath(it, m.score_path);
-      if (s != null && (s === "" || typeof s === "boolean" || !Number.isFinite(Number(s)))) warnings.push(`${it.id}: model '${m.id}' score '${s}' is not a number`);
+      if (s != null && !Number.isFinite(numOrNaN(s))) warnings.push(`${it.id}: model '${m.id}' score '${s}' is not a number`);
     }
     if (it.centroid != null && (!Array.isArray(it.centroid) || !it.centroid.length || !it.centroid.every(Number.isFinite))) errors.push(`${it.id}: centroid needs finite numbers`);
     items.push(it);

@@ -18,7 +18,7 @@
 
 import { hash32 } from "./rounds.js";
 
-export const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 // Deterministic Fisher–Yates driven by a seeded LCG.
 function seededShuffle(list, seed) {

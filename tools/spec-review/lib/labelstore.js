@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const SOURCES = new Set(["human", "model-standin", "suggested-accepted"]);
+const SOURCES = new Set(["human", "model-standin", "suggested-accepted"]);
 
 // Reviewer names become file names. Keep them readable (an email or a Tailscale
 // login stays recognizable) but never let one escape labels/.
@@ -19,7 +19,7 @@ export function safeReviewer(name) {
   return s;
 }
 
-export const labelsDir = (taskDir) => path.join(taskDir, "labels");
+const labelsDir = (taskDir) => path.join(taskDir, "labels");
 export const reviewerFile = (taskDir, reviewer) => path.join(labelsDir(taskDir), `${safeReviewer(reviewer)}.jsonl`);
 
 export function readRows(file) {

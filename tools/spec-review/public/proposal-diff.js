@@ -178,7 +178,7 @@ function sides(runs) {
 function highlightRanges(text, terms) {
   const s = String(text ?? "");
   const low = s.toLowerCase();
-  const list = (terms || []).map((t, index) => ({ t: typeof t === "string" ? t : String(t?.text ?? ""), index }))
+  const list = (Array.isArray(terms) ? terms : []).map((t, index) => ({ t: typeof t === "string" ? t : String(t?.text ?? ""), index }))
     .filter((x) => x.t.trim().length >= 2)
     .sort((x, y) => y.t.length - x.t.length);
   const taken = [];

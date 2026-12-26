@@ -311,3 +311,38 @@ test("a checkout without dependencies says so", async () => {
   assert.equal(r.status, 3);
   assert.equal(JSON.parse(r.stderr).next, "npm install");
 });
+
+test("Pass 5 CLI hardening: help flag precedence, --limit 0 paging, bad env PORT, labels-run/validate guards", async () => {
+  // help --all --json --text: last output flag wins (--text beats earlier --json).
+  const ht = await cli("help", "--all", "--json", "--text");
+  assert.equal(ht.status, 0);
+  assert.match(ht.stdout, /^decision-mill: /);
+
+  // --limit 0 returns 0 rows without emitting a looping next_cursor.
+  const lim0 = await ok("results", SPEC, "--all", "--limit", "0");
+  assert.deepEqual(lim0.items, []);
+  assert.equal(lim0.next_cursor, undefined);
+
+  // Invalid PORT in env is refused as usage (exit 2) before spawning server.js.
+  const badPort = await exec(BIN, ["serve", SPEC], { PORT: "99999" });
+  assert.equal(badPort.status, 2);
+  assert.equal(JSON.parse(badPort.stderr).code, "usage");
+
+  // import-standin rejects a directory cleanly instead of crashing with EISDIR.
+  await fails(2, "usage", "labels", "import-standin", TASK, root);
+
+  // labels.js supports --flag=value and validates --format / infer-prompt numeric flags.
+  const old = (...a) => exec(process.execPath, [path.join(TOOL, "labels.js"), ...a]);
+  const badFmt = await old("export", TASK, "--format=xml");
+  assert.equal(badFmt.status, 2);
+  assert.match(badFmt.stderr, /bad --format/);
+  const revEq = await old("stats", TASK, "--reviewer=nobody", "--json");
+  assert.equal(revEq.status, 0, revEq.stderr);
+  assert.equal(JSON.parse(revEq.stdout).reviewer, "nobody");
+  const badOff = await old("infer-prompt", TASK, "--offset=-2");
+  assert.equal(badOff.status, 2);
+  // validate.js rejects missing flag value at end of argv.
+  const valMiss = await exec(process.execPath, [path.join(TOOL, "validate.js"), "--specs"]);
+  assert.equal(valMiss.status, 2);
+  assert.match(valMiss.stderr, /needs a value/);
+});

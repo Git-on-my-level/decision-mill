@@ -23,7 +23,7 @@ const L = {
   itemsFilter: "all", itemsRound: "all", itemsSel: 0,
   saving: false, cardTok: 0, pickTimes: [], sessionStart: null,
   instrOpen: false, instrAuto: false,
-  pollTimer: null, flashTimer: null,
+  pollTimer: null, pollInitTimer: null, flashTimer: null,
   showComments: store.get("showComments", true),
 };
 const CL = () => globalThis.CommentLogic;
@@ -109,6 +109,11 @@ const Label = {
     if (itemId && gotoItem(itemId)) L.tab = "label";
     render();
     settleHash();
+  },
+  close() {
+    stopPolling();
+    closeCommentBox();
+    window.Speakers?.close?.();
   },
 };
 
@@ -360,8 +365,10 @@ function speakerName(seg) {
 
 function transcriptEl(segments, audioRef, opts = {}) {
   const box = el("div", { class: "transcript" });
+  const list = Array.isArray(segments) ? segments : [];
   let prev = null;
-  for (const s of segments || []) {
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
     if (!s || !String(s.text || "").trim()) continue;
     const who = speakerName(s);
     const same = prev && prev === who;
@@ -370,7 +377,7 @@ function transcriptEl(segments, audioRef, opts = {}) {
       onclick: audioRef ? () => { const a = audioRef(); if (a) { a.currentTime = Number(s.start); a.play().catch(() => {}); } } : null,
     }, fmtClock(s.start)) : null;
     // Each segment's words are one commentable block: `seg:<id or index>`.
-    const anchor = `${opts.anchor || ""}seg:${s.id != null ? s.id : (segments || []).indexOf(s)}`;
+    const anchor = `${opts.anchor || ""}seg:${s.id != null ? s.id : i}`;
     box.append(el("div", { class: `seg${s.is_user ? " me" : ""}${same ? " cont" : ""}` },
       same ? null : el("div", { class: "seg-head" }, el("span", { class: "seg-who" }, who), time),
       el("div", { class: "seg-text" }, el("span", { class: "cm-block", "data-anchor": anchor }, opts.mark ? opts.mark(s.text) : s.text), same && time ? time : null)));
@@ -880,7 +887,7 @@ function metaValue(k, v) {
 function inTitle(k, v, title) {
   if (!title) return false;
   const t = title.toLowerCase();
-  if (k === "word_count") return new RegExp(`\\b${Number(v)}\\s*words?\\b`).test(t);
+  if (k === "word_count") return Number.isFinite(Number(v)) && new RegExp(`\\b${Number(v)}\\s*words?\\b`).test(t);
   if (typeof v === "string" && ISO_RE.test(v)) {
     const d = new Date(v);
     if (Number.isNaN(d.getTime())) return false;
@@ -1479,16 +1486,20 @@ function waveDone() {
 function startPolling(onTick) {
   stopPolling();
   const tick = async () => {
-    if (L.tab !== "label" || !$("#card-slot")) { stopPolling(); return; }
+    if (App.mode !== "label" || L.tab !== "label" || !$("#card-slot")) { stopPolling(); return; }
     const before = L.rounds.length;
     try { await refreshTask(); } catch { return; }
+    if (App.mode !== "label" || L.tab !== "label") { stopPolling(); return; }
     if (L.rounds.length > before) { toast(`Wave ${L.rounds.length} is ready`); renderRoundBar(); refreshTaskRow(); Shell.refreshNav(); }
     onTick();
   };
   L.pollTimer = setInterval(tick, 15000);
-  setTimeout(() => { if (L.pollTimer) tick(); }, 300);
+  L.pollInitTimer = setTimeout(() => { L.pollInitTimer = null; if (L.pollTimer) tick(); }, 300);
 }
-function stopPolling() { if (L.pollTimer) { clearInterval(L.pollTimer); L.pollTimer = null; } }
+function stopPolling() {
+  if (L.pollTimer) { clearInterval(L.pollTimer); L.pollTimer = null; }
+  if (L.pollInitTimer) { clearTimeout(L.pollInitTimer); L.pollInitTimer = null; }
+}
 
 function startNextRound() {
   const nextIdx = L.rounds.findIndex((rd) => rd.ids.some((id) => labelOf(id) == null));

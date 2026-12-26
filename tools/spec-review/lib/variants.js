@@ -5,8 +5,8 @@
 
 const isObj = (v) => v != null && typeof v === "object" && !Array.isArray(v);
 
-export const VARIANTS_MIN = 1;
-export const VARIANTS_MAX = 6;
+const VARIANTS_MIN = 1;
+const VARIANTS_MAX = 6;
 
 // Problems with a variants content block, as warnings (the item is still shown).
 export function variantsProblems(c) {

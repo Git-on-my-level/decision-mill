@@ -181,10 +181,12 @@ function effectiveOptions(item, cfg) {
   return { options: out, own: true, recommended: rec ? rec.id : null, errors, warnings };
 }
 
+const UNIFY_RE = /^unify-on-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 // The option behind stored value `d` on this item (unify-on-x -> the unify entry).
 function optionFor(eff, d) {
   const s = String(d == null ? "" : d);
-  return eff.options.find((o) => o.id === s) || (s.startsWith("unify-on-") ? eff.options.find((o) => o.id === "unify") : null) || null;
+  return eff.options.find((o) => o.id === s) || (UNIFY_RE.test(s) ? eff.options.find((o) => o.id === "unify") : null) || null;
 }
 
 // What a write of `requested` to this item stores, for a card with its own
@@ -196,7 +198,7 @@ function resolveWrite(eff, requested) {
   if (!eff.own) return { decision: d, legacy: true };
   const opt = optionFor(eff, d);
   if (opt && opt.accept && eff.recommended) return { decision: eff.recommended, via: d };
-  if (opt && (opt.id !== "unify" || /^unify-on-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(d))) return { decision: d };
+  if (opt && (opt.id !== "unify" || UNIFY_RE.test(d))) return { decision: d };
   const want = eff.options.filter((o) => o.id !== "unify").map((o) => o.id);
   if (eff.options.some((o) => o.id === "unify")) want.push("unify-on-<slug>");
   return { error: `'${d}' is not one of this card's options — want ${want.join("|")}` };

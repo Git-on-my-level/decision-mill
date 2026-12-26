@@ -152,6 +152,15 @@ export function freezeWave(ref, o) {
 }
 
 export function inferPrompt(ref, o) {
+  const intOpt = (raw, def, min, flag) => {
+    if (raw == null || raw === "") return def;
+    const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+    if (!Number.isInteger(n) || n < min) throw new CliError("usage", `infer-prompt: bad --${flag} '${raw}' (want integer >= ${min})`);
+    return n;
+  };
+  const maxChars = intOpt(o["max-chars"], 3000, 1, "max-chars");
+  const offset = intOpt(o.offset, 0, 0, "offset");
+  const limit = intOpt(o.limit, Infinity, 1, "limit");
   const { t, task, items, labels } = load(ref);
   const cfg = task.waves;
   const who = waveReviewer(cfg, labels, o.reviewer);
@@ -162,8 +171,7 @@ export function inferPrompt(ref, o) {
   const ev = cfg ? evaluateStandin({ task, waves, human }) : { misses: [] };
   const st = cfg ? waveStatus({ task, items, waves, labels, reviewer: who }) : null;
   const info = st ? `Waves: ${st.frozen} of ${st.count} frozen; ${st.labeled} labeled by the human. Your labels fill the rest and choose the next wave.` : null;
-  const text = buildBrief({ task, items, human, standinName, misses: ev.misses, waveInfo: info, reviewer: who,
-    maxChars: Number(o["max-chars"]) || 3000, offset: Number(o.offset) || 0, limit: Number(o.limit) || Infinity });
+  const text = buildBrief({ task, items, human, standinName, misses: ev.misses, waveInfo: info, reviewer: who, maxChars, offset, limit });
   const size = { chars: text.length, tokens: Math.round(text.length / 4) };
   if (!o.out) return { json: { ...size, brief: text }, text };
   fs.writeFileSync(o.out, text);
@@ -174,7 +182,10 @@ export async function importStandin(ref, file, o) {
   const lines = [];
   const say = (s) => lines.push(s);
   const { t, task, items, labels } = load(ref);
-  if (!file || !fs.existsSync(file)) throw new CliError("not_found", file ? `import-standin: no such file '${file}' (JSONL or a JSON array)` : "import-standin: give the stand-in file (JSONL or a JSON array)");
+  if (!file) throw new CliError("not_found", "import-standin: give the stand-in file (JSONL or a JSON array)");
+  let st;
+  try { st = fs.statSync(file); } catch { throw new CliError("not_found", `import-standin: no such file '${file}' (JSONL or a JSON array)`); }
+  if (!st.isFile()) throw new CliError("usage", `import-standin: '${file}' is not a regular file`);
   const parsed = parseStandinFile(fs.readFileSync(file, "utf8"));
   if (parsed.errors.length) throw new CliError("failed", `import-standin: ${file} does not parse:\n  ${parsed.errors.slice(0, 10).join("\n  ")}`);
   const cfg = task.waves;
@@ -224,6 +235,7 @@ export function exportRows(ref, o) {
   const wantR = o.reviewer ? safeReviewer(o.reviewer) : null;
   const wantS = o.source;
   const format = o.format || "jsonl";
+  if (format !== "jsonl" && format !== "csv") throw new CliError("usage", `bad --format '${format}' (want jsonl or csv)`);
   const rows = [];
   if (o.final) {
     // One row per item: the human label (authoritative), else the stand-in's.

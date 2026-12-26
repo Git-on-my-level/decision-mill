@@ -352,6 +352,7 @@ window.Speakers = (() => {
       if (itemId && data.queue.some((q) => q.id === itemId)) { cardId = itemId; convId = card().content.conversation; }
       render();
     },
+    close() { audio?.pause(); stopAt = null; onTick = null; },
     key(e) {
       const k = e.key;
       const pick = (x) => (/^[1-9]$/.test(x) ? cast()[Number(x) - 1] : SPECIAL.find((c) => c.key === x)?.id) || null;

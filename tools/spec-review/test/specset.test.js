@@ -365,3 +365,25 @@ test("validate-run normalizes relative, trailing-slash, and symlinked roots and 
     assert.match(r.stdout, /locator not in checkout: repo:src\/escape\.txt/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("Pass 5 specset/config/validate hardening: NUL locators, Date mappings, whitespace hub entries, non-dir specs path", async () => {
+  const { runValidate: runVal } = await import("../lib/validate-run.js");
+  assert.match(splitLocator("omi:src/a\0b.js", { omi: "/a" }).error, /invalid locator path/);
+  const dir = tmpdir("dm-p5-");
+  try {
+    fs.writeFileSync(path.join(dir, "decision-mill.yaml"), "locator_roots: 2026-01-01\n");
+    assert.ok(loadSpecSetConfig(dir).errors.some((e) => /locator_roots must be a mapping/.test(e)));
+    const hub = path.join(dir, "hub.yaml");
+    fs.writeFileSync(hub, "labels:\n  - '   '\nworkspaces: 2026-01-01\nlocator_roots: 2026-01-01\n");
+    const loaded = loadHub(hub);
+    assert.ok(loaded.errors.some((e) => /hub labels:/.test(e)));
+    assert.ok(loaded.errors.some((e) => /hub workspaces must be a mapping/.test(e)));
+    assert.ok(loaded.errors.some((e) => /hub locator_roots must be a mapping/.test(e)));
+    // Passing a regular file as a specs dir reports an error cleanly instead of crashing with ENOTDIR.
+    const notDir = path.join(dir, "plain.txt");
+    fs.writeFileSync(notDir, "hi\n");
+    const vr = runVal({ specs: [notDir], labels: [] });
+    assert.equal(vr.ok, false);
+    assert.ok(vr.problems.some((p) => /specs dir not found/.test(p.message)));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

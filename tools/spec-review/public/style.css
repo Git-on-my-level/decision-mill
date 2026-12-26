@@ -884,8 +884,6 @@ mark.pd-b { background: color-mix(in srgb, var(--metric) 22%, transparent); bord
   .cl { white-space: pre-wrap; word-break: break-all; }
   .cl .ln { width: 40px; padding-right: 10px; }
   #code-body { font-size: 12.5px; }
-}
-@media (max-width: 640px) {
   .pl-text { font-size: 16px; }
   .pair-facts { font-size: 14px; }
   .pair-views .seg-btn, .pair-pick .seg-btn { min-height: 40px; font-size: 14px; flex: 1; justify-content: center; }
@@ -997,7 +995,7 @@ mark.pd-b { background: color-mix(in srgb, var(--metric) 22%, transparent); bord
 @media (hover: none) { .sp kbd { display: none; } }
 .sp-mixed-bar { justify-content: space-between; }
 .pending-task { text-align: left; max-width: 640px; margin: 0 auto; }
-.pending-task h3 { color: var(--fg, inherit); margin: 0 0 8px; }
+.pending-task h3 { color: var(--ink); margin: 0 0 8px; }
 /* the text box is an answer box: Answer is the primary action, a note the extra */
 .note-add .b-answer { border-color: var(--keep); color: var(--keep); white-space: nowrap; }
 .note-add .b-answer kbd { margin-left: 5px; font-size: 10.5px; opacity: .7; }
@@ -1074,8 +1072,8 @@ div.home-card { position: relative; }
 .pair-sides { display: grid; gap: 10px; margin: 10px 0 6px; grid-template-columns: 1fr; }
 @media (min-width: 900px) { .pair-sides { grid-template-columns: 1fr 1fr; } }
 .pair-sidecard { border: 1px solid var(--line, #3334); border-radius: 10px; padding: 10px 12px; border-left-width: 4px; }
-.pair-sidecard.sa { border-left-color: var(--pair-a, #4a8cff); }
-.pair-sidecard.sb { border-left-color: var(--pair-b, #e0a020); }
+.pair-sidecard.sa { border-left-color: var(--sa, var(--unify)); }
+.pair-sidecard.sb { border-left-color: var(--sb, var(--metric)); }
 .psc-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; flex-wrap: wrap; }
 .psc-audio audio { width: 100%; }
 .psc-summary { margin-top: 8px; }

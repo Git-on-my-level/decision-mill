@@ -157,3 +157,20 @@ test("lifecycle rejects boolean numeric fields and YAML Date workspace.yaml", as
     assert.ok(loadWorkspaceFile(dir).errors.some((e) => /must be a mapping/.test(e)));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("lifecycle rejects array/whitespace numerics and handles archive/restore rename races cleanly", async () => {
+  const { archiveTask, restoreTask } = await import("../lib/lifecycle.js");
+  assert.match(parseEnough({ ci_half_width: [0.1] }).error, /ci_half_width/);
+  assert.match(parseEnough({ ci_half_width: "   " }).error, /ci_half_width/);
+  const w = [];
+  assert.equal(normalizePurpose({ minutes_per_round: [6] }, w).minutes_per_round, null);
+  assert.equal(normalizePurpose({ minutes_per_round: "   " }, w).minutes_per_round, null);
+  assert.equal(w.length, 2);
+
+  const dir = tmpdir();
+  try {
+    const missing = path.join(dir, "vanished");
+    assert.match(archiveTask({ dir: missing, root: dir, archived: false, isRoot: false }).error, /ENOENT/);
+    assert.match(restoreTask({ dir: path.join(dir, "_archive", "vanished"), root: dir, archived: true, isRoot: false }).error, /ENOENT/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
