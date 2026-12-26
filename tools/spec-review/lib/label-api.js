@@ -22,11 +22,11 @@
 import { speakerStates, suggestions, segmentLabel, progress, auditSample, speakerResults, exportTruth } from "./speakers.js";
 import fs from "node:fs";
 import path from "node:path";
-import { discoverTasks, loadTask, getPath, isAbstain } from "./task.js";
+import { discoverTasks, loadTask, getPath } from "./task.js";
 import { proposalText } from "./proposal.js";
 import { pairText } from "./pair.js";
 import { variantsText } from "./variants.js";
-import { readTaskLabels, reviewerFile, safeReviewer, buildRow, appendRows, labeledStates, readRows } from "./labelstore.js";
+import { readTaskLabels, reviewerFile, safeReviewer, buildRow, appendRows, readRows } from "./labelstore.js";
 import { buildRounds, currentRound } from "./rounds.js";
 import { computeResults, positiveLabel, modelVerdict } from "./results.js";
 import { readWaves, nextWave, waveStatus, waveReviewer, humanStatesOf } from "./waves.js";
@@ -75,13 +75,7 @@ function ensureFirstWave(entry, t, reviewer) {
 }
 
 // A reviewer's own human labels (what blind mode and progress are keyed on).
-function humanStates(labels, reviewer) {
-  const r = labels.reviewers[safeReviewer(reviewer)];
-  const out = new Map();
-  if (!r) return out;
-  for (const [id, s] of labeledStates(r.states)) if ((s.source || "human") !== "model-standin") out.set(id, s);
-  return out;
-}
+const humanStates = (labels, reviewer) => humanStatesOf(labels, safeReviewer(reviewer));
 function ownStates(labels, reviewer) {
   const r = labels.reviewers[safeReviewer(reviewer)];
   return r ? r.states : new Map();
@@ -470,5 +464,3 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
 
   throw new HttpError(405, "method not allowed");
 }
-
-export { isAbstain };

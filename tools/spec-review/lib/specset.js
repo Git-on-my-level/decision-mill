@@ -17,10 +17,9 @@
 // the server, the validator and the tests share one reading of it.
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import * as yaml from "js-yaml";
-import { LOCATOR_ROOTS, EXPLICIT_ROOT_SCHEMES, SCHEME_RE, normScheme } from "./config.js";
+import { LOCATOR_ROOTS, EXPLICIT_ROOT_SCHEMES, SCHEME_RE, normScheme, expandHome } from "./config.js";
 import { normalizeOptionLibrary } from "./options.js";
 import { normalizeLifecycle } from "./lifecycle.js";
 
@@ -42,7 +41,6 @@ export const DEFAULT_DECISIONS = Object.freeze([
 ]);
 
 const DEFAULT_TONE = { keep: "positive", accept: "positive", change: "negative", toss: "negative", unify: "unify" };
-const expandHome = (p) => (p === "~" ? os.homedir() : p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p);
 const titleCase = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/[-_]/g, " ");
 
 // Normalize a `decisions:` list. Returns { decisions, errors, warnings }; entries
@@ -102,14 +100,6 @@ export function normalizeDecisions(raw) {
     for (let n = 1; n <= 9; n++) if (!used.has(String(n))) { d.key = String(n); used.add(d.key); break; }
   }
   return { decisions: out.length ? out : null, errors, warnings };
-}
-
-// The decision a typed answer records (text + ⌘/Ctrl+Enter, or the Answer button):
-// the one marked `custom: true`, else `change`, else the first requires_detail one.
-// null means the set has no free-text verdict, and typed text is only a note.
-export function answerDecision(decisions) {
-  const list = (decisions || []).filter((d) => d.id !== "unify");
-  return (list.find((d) => d.custom) || list.find((d) => d.id === "change") || list.find((d) => d.requires_detail) || null)?.id || null;
 }
 
 // Read `<dir>/decision-mill.yaml`. Never throws: problems come back as errors so

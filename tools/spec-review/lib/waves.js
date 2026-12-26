@@ -21,12 +21,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getPath, isAbstain } from "./task.js";
-import { hash32, orderItems } from "./rounds.js";
+import { hash32, orderItems, stratumOf } from "./rounds.js";
 import { wilson } from "./stats.js";
 import { safeReviewer } from "./labelstore.js";
 
 export const WAVE_STRATEGIES = new Set(["stratified", "proportional", "random"]);
-const stratumOf = (it) => (it.stratum == null || it.stratum === "" ? "(none)" : String(it.stratum));
 
 // ---------- config ----------
 

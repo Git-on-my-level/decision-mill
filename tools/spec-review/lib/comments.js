@@ -12,7 +12,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { safeReviewer, appendRows, readRows } from "./labelstore.js";
+import { safeReviewer, appendRows } from "./labelstore.js";
 
 // Dotted-path getter (task.js has the same; kept local to avoid an import cycle).
 function getPath(obj, dotted) {
@@ -96,7 +96,6 @@ export function readCommentRows(file) {
   }
   return { rows, bad };
 }
-export { readRows };
 
 // Live (not deleted) comments, flattened, oldest first. Optional item filter.
 export function liveComments(all, itemId = null) {

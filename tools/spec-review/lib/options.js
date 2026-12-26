@@ -3,4 +3,4 @@
 // is its node face for the server and the linter.
 import "../public/options-logic.js";
 
-export const { effectiveOptions, normalizeOptionLibrary, optionFor, resolveWrite, ACCEPT_IDS } = globalThis.OptionsLogic;
+export const { effectiveOptions, normalizeOptionLibrary, optionFor, resolveWrite, answerOf } = globalThis.OptionsLogic;

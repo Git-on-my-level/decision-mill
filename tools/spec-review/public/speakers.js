@@ -28,7 +28,6 @@ window.Speakers = (() => {
     const list = pref(castKey(c), []); if (!list.includes(label)) setPref(castKey(c), [...list, label]);
   }
   const others = (c = conv()) => data.roster.filter((p) => !cast(c).includes(p));
-  const choices = () => [...cast().map((x) => ({ id: x, label: x === "You" ? "Me" : x })), ...SPECIAL];
   const color = (l) => { if (!isPerson(l)) return "var(--faint)"; const i = cast().indexOf(l); return PALETTE[(i >= 0 ? i : data.roster.indexOf(l)) % PALETTE.length]; };
   const labelText = (l) => (l === "You" ? "Me" : SPECIAL.find((c) => c.id === l)?.label || l);
   const conv = () => data.conversations.find((c) => c.id === convId) || data.conversations[0];
@@ -129,18 +128,15 @@ window.Speakers = (() => {
     }));
   }
   function personKeyHint(i) { return i < 9 ? String(i + 1) : ""; }
-  function picker(id, scope, current, suggestion, compact = false) {
-    const wrap = el("div", { class: `sp-picker${compact ? " compact" : ""}` });
+  function picker(id, scope, current, suggestion) {
+    const wrap = el("div", { class: "sp-picker" });
     const people = el("div", { class: "sp-people" });
-    choices().forEach((c, i) => {
-      const special = !isPerson(c.id);
-      if (special) return;
-      const b = btn({ class: `sp-pill${special ? " special" : ""}${current === c.id ? " current" : ""}${suggestion === c.id ? " suggested" : ""}`,
-        "data-choice": c.id, onclick: () => write(c.id, id, scope, suggestion === c.id && scope === "group" ? "suggested-accepted" : "human").catch(fail) },
-        special ? null : el("i", { class: "sp-dot", style: `background:${color(c.id)}` }), el("span", {}, c.label),
-        personKeyHint(i) && !compact ? el("kbd", {}, personKeyHint(i)) : null,
-        suggestion === c.id && !compact ? el("kbd", { class: "enter" }, "↵") : null);
-      if (!special) people.append(b);
+    cast().forEach((p, i) => {
+      people.append(btn({ class: `sp-pill${current === p ? " current" : ""}${suggestion === p ? " suggested" : ""}`,
+        "data-choice": p, onclick: () => write(p, id, scope, suggestion === p && scope === "group" ? "suggested-accepted" : "human").catch(fail) },
+        el("i", { class: "sp-dot", style: `background:${color(p)}` }), el("span", {}, labelText(p)),
+        personKeyHint(i) ? el("kbd", {}, personKeyHint(i)) : null,
+        suggestion === p ? el("kbd", { class: "enter" }, "↵") : null));
     });
     const name = el("input", { class: "sp-new", placeholder: cast().length > 1 ? "Someone else…" : "Who's this? Type a name ↵", list: "sp-roster", "aria-label": "Add a person", maxlength: 80, autocomplete: "off" });
     name.addEventListener("keydown", (e) => {
@@ -150,11 +146,11 @@ window.Speakers = (() => {
     });
     people.append(name, el("datalist", { id: "sp-roster" }, others().map((x) => el("option", { value: x }))));
     const specials = el("div", { class: "sp-special" }, SPECIAL.map((c) =>
-      btn({ class: `sp-pill special${current === c.id ? " current" : ""}`, onclick: () => write(c.id, id, scope).catch(fail) }, c.label, !compact ? el("kbd", {}, c.key) : null)));
+      btn({ class: `sp-pill special${current === c.id ? " current" : ""}`, onclick: () => write(c.id, id, scope).catch(fail) }, c.label, el("kbd", {}, c.key))));
     wrap.append(people);
     const more = others();
     if (more.length) {
-      const row = el("div", { class: "sp-others" }, el("span", { class: "sp-others-h" }, "From other conversations"),
+      const row = el("div", { class: "sp-others" },
         ...more.map((p) => btn({ class: "sp-mini-b", style: `--c:${color(p)}`, onclick: () => write(p, id, scope).catch(fail) }, `+ ${p}`)));
       wrap.append(el("details", { class: "sp-others-wrap", open: pref("othersOpen", false) || null,
         ontoggle: (e) => setPref("othersOpen", e.target.open) }, el("summary", {}, `${more.length} ${more.length > 1 ? "people" : "person"} from other conversations`), row));

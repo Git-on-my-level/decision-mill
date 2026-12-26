@@ -20,7 +20,6 @@ export const CONTENT_TYPES = new Set(["transcript", "markdown", "text", "proposa
 export const FIELD_TYPES = new Set(["checkbox", "choice", "text"]);
 // Keys the shared keyboard model owns in label mode; a task may not bind them.
 export const RESERVED_KEYS = new Set(["j", "k", "u", "n", "e", "?", "/", " ", "arrowleft", "arrowright", "escape", "enter"]);
-const ID_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 
 export const isAbstain = (label) => Boolean(label && (label.abstain === true || label.id === "unsure"));
 
@@ -165,7 +164,7 @@ export function parseItems(text, task) {
     else if (c.type === "proposal") for (const p of proposalProblems(c)) warnings.push(`${it.id}: ${p}`);
     else if (c.type === "pair") for (const p of pairProblems(c)) warnings.push(`${it.id}: ${p}`);
     else if (c.type === "variants") for (const p of variantsProblems(c)) warnings.push(`${it.id}: ${p}`);
-    else if (!["transcript", "speaker_group", "variants"].includes(c.type) && typeof c.body !== "string") warnings.push(`${it.id}: ${c.type} content needs a body string`);
+    else if (!["transcript", "speaker_group"].includes(c.type) && typeof c.body !== "string") warnings.push(`${it.id}: ${c.type} content needs a body string`);
     // A permalink to the item's source, shown as a link on the card: http(s) only.
     if (it.url != null && !httpUrl(it.url)) warnings.push(`${it.id}: url must be an http(s) URL (got '${shown(it.url)}'); it will not be shown as a link`);
     if (it.hidden != null && (typeof it.hidden !== "object" || Array.isArray(it.hidden))) warnings.push(`${it.id}: hidden must be a mapping`);

@@ -20,7 +20,7 @@ export function hash32(str) {
   return h >>> 0;
 }
 
-const stratumOf = (it) => (it.stratum == null || it.stratum === "" ? "(none)" : String(it.stratum));
+export const stratumOf = (it) => (it.stratum == null || it.stratum === "" ? "(none)" : String(it.stratum));
 
 // Order items so that every contiguous window is spread across strata.
 //  balanced:     round-robin over strata — equal representation per round until a

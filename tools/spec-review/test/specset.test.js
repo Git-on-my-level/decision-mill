@@ -253,9 +253,10 @@ test("HTTP: duplicate CAP codes appear in the spec header warnings", async () =>
   } finally { await srv.stop(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("answerDecision: custom flag, else change, else first requires_detail", async () => {
-  const { normalizeDecisions, answerDecision } = await import("../lib/specset.js");
-  const pick = (raw) => answerDecision(normalizeDecisions(raw).decisions);
+test("answerOf: custom flag, else change, else first requires_detail", async () => {
+  const { normalizeDecisions } = await import("../lib/specset.js");
+  const { answerOf } = await import("../lib/options.js");
+  const pick = (raw) => answerOf(normalizeDecisions(raw).decisions)?.id || null;
   assert.equal(pick([{ id: "accept" }, { id: "change" }, { id: "defer" }]), "change");
   assert.equal(pick([{ id: "accept" }, { id: "other", custom: true }, { id: "change" }]), "other");
   assert.equal(pick([{ id: "accept" }, { id: "extend", requires_detail: true }]), "extend");
