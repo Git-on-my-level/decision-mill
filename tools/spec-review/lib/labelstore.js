@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const SOURCES = new Set(["human", "model-standin", "suggested-accepted"]);
+const SOURCES = new Set(["human", "model-standin", "suggested-accepted"]);
 
 // Reviewer names become file names. Keep them readable (an email or a Tailscale
 // login stays recognizable) but never let one escape labels/.
@@ -19,7 +19,7 @@ export function safeReviewer(name) {
   return s;
 }
 
-export const labelsDir = (taskDir) => path.join(taskDir, "labels");
+const labelsDir = (taskDir) => path.join(taskDir, "labels");
 export const reviewerFile = (taskDir, reviewer) => path.join(labelsDir(taskDir), `${safeReviewer(reviewer)}.jsonl`);
 
 export function readRows(file) {
@@ -79,7 +79,8 @@ export function readTaskLabels(taskDir) {
     const { rows, bad } = readRows(file);
     const name = f.replace(/\.jsonl$/, "");
     const last = rows[rows.length - 1];
-    reviewers[name] = { file, source: (last && last.source) || "human", states: foldRows(rows), bad, rowCount: rows.length };
+    const hasHumanRow = rows.some((r) => (r.source || "human") !== "model-standin");
+    reviewers[name] = { file, source: (last && last.source) || "human", states: foldRows(rows), bad, rowCount: rows.length, hasHumanRow };
   }
   return { reviewers };
 }

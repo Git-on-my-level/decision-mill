@@ -27,8 +27,8 @@ export const DEFAULT_COMMENT_TAGS = Object.freeze(["wrong-name", "missing", "hal
 const ANCHOR_RE = /^[^\n]{1,120}$/;
 const CID_RE = /^[A-Za-z0-9._-]{4,64}$/;
 
-export const commentsDir = (taskDir) => path.join(taskDir, "comments");
-export const commentFile = (taskDir, reviewer) => path.join(commentsDir(taskDir), `${safeReviewer(reviewer)}.jsonl`);
+const commentsDir = (taskDir) => path.join(taskDir, "comments");
+const commentFile = (taskDir, reviewer) => path.join(commentsDir(taskDir), `${safeReviewer(reviewer)}.jsonl`);
 
 // task.yaml `comment_tags:` -> [{id, label}]. Strings or {id, label}; default list
 // when absent; `[]` turns tags off.
@@ -46,7 +46,7 @@ export function normalizeCommentTags(raw, warnings = []) {
   return out;
 }
 
-export function newCommentId(now = new Date()) {
+function newCommentId(now = new Date()) {
   return `c-${now.getTime().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
 }
 

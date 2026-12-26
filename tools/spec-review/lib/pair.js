@@ -4,7 +4,7 @@
 // the older transcript convention (DIVIDER rows, "A · " / "B · " speaker names).
 
 const isObj = (v) => v != null && typeof v === "object" && !Array.isArray(v);
-const finite = (v) => v != null && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v));
+const finite = (v) => (typeof v === "number" ? Number.isFinite(v) : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)));
 
 // Problems with a pair content block, as warnings (the item is still shown).
 export function pairProblems(c) {

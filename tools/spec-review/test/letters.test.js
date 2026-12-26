@@ -46,3 +46,29 @@ test("assignLetters is a seeded Latin square: balanced, deterministic", () => {
   assert.equal(cli.stdout.trim().split("\n").length, 4);
 });
 
+test("letters.js CLI hardening: --help exits 0 on stdout, --flag=value, clean error exits", () => {
+  const dir = tmpdir();
+  try {
+    const help = runSync("letters.js", ["--help"]);
+    assert.deepEqual([help.status, help.stderr], [0, ""]);
+    assert.match(help.stdout, /^usage: node letters\.js/);
+    const eq = runSync("letters.js", ["--variants=a,b", "--count=2", "--seed=s"]);
+    assert.equal(eq.status, 0, eq.stderr);
+    assert.equal(eq.stdout.trim().split("\n").length, 2);
+    const dup = runSync("letters.js", ["--variants", "a,a", "--count", "2"]);
+    assert.equal(dup.status, 2);
+    assert.match(dup.stderr, /unique/);
+    const empty = runSync("letters.js", ["--variants", " , ", "--count", "2"]);
+    assert.equal(empty.status, 2);
+    assert.match(empty.stderr, /no variants/);
+    const miss = runSync("letters.js", ["--variants", "a,b", "--items", path.join(dir, "nope.jsonl")]);
+    assert.equal(miss.status, 1);
+    assert.match(miss.stderr, /cannot read/);
+    const badItems = path.join(dir, "bad.jsonl");
+    fs.writeFileSync(badItems, '{"no_id":1}\n');
+    const noId = runSync("letters.js", ["--variants", "a,b", "--items", badItems]);
+    assert.equal(noId.status, 2);
+    assert.match(noId.stderr, /string id/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+

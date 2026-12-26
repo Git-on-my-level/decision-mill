@@ -45,7 +45,7 @@ export async function startServer(env) {
   return {
     base,
     output: () => out,
-    stop: () => new Promise((r) => { child.once("exit", r); child.kill(); }),
+    stop: () => (child.exitCode != null || child.signalCode != null ? Promise.resolve() : new Promise((r) => { child.once("exit", r); child.kill(); })),
     get: (p, headers = {}) => fetch(base + p, { headers }).then(async (res) => ({ status: res.status, body: await res.json().catch(() => null) })),
     post: (p, body, headers = {}) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
       .then(async (res) => ({ status: res.status, body: await res.json().catch(() => null) })),

@@ -16,7 +16,8 @@ import { workspaceId } from "./lifecycle.js";
 
 const HERE = path.dirname(url.fileURLToPath(import.meta.url));
 // tools/spec-review/lib -> repository root
-export const PROJECT_ROOT = path.resolve(HERE, "../../..");
+const PROJECT_ROOT = path.resolve(HERE, "../../..");
+const isYamlMapping = (v) => v != null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !ArrayBuffer.isView(v);
 
 // Minimal argv reader: only the flags below take a value; everything else (for
 // example validate.js's --strict) is left alone.
@@ -72,7 +73,7 @@ export function parseLocatorRoots(spec, baseDir = process.cwd()) {
 // DECISION_MILL_HUB=FILE names it; with no --specs/--labels/SPECS_DIR/LABELS_ROOT
 // at all, ~/.config/decision-mill/hub.yaml is used when it exists.
 // DECISION_MILL_HUB= (empty) turns the default off. Flags and env add to it.
-export const DEFAULT_HUB_FILE = path.join(os.homedir(), ".config/decision-mill/hub.yaml");
+const DEFAULT_HUB_FILE = path.join(os.homedir(), ".config/decision-mill/hub.yaml");
 const anyRootFlag = Boolean(FLAGS["--specs"] || process.env.SPECS_DIR || FLAGS["--labels"] || process.env.LABELS_ROOT);
 const hubPath = (FLAGS["--hub"] || []).at(-1)
   || (process.env.DECISION_MILL_HUB != null ? process.env.DECISION_MILL_HUB || null
@@ -84,7 +85,7 @@ export function loadHub(file) {
   try { raw = yaml.load(fs.readFileSync(hub.file, "utf8")); }
   catch (e) { hub.errors.push(e.code === "ENOENT" ? `hub file not found: ${hub.file}` : `hub file: ${e.message}`); return hub; }
   if (raw == null) return hub;
-  if (typeof raw !== "object" || Array.isArray(raw) || raw instanceof Date || ArrayBuffer.isView(raw)) { hub.errors.push("hub file must be a mapping"); return hub; }
+  if (!isYamlMapping(raw)) { hub.errors.push("hub file must be a mapping"); return hub; }
   const base = path.dirname(hub.file);
   const known = new Set(["title", "labels", "specs", "workspaces", "port", "host", "reviewer", "project_name", "locator_roots"]);
   for (const k of Object.keys(raw)) if (!known.has(k)) hub.warnings.push(`hub: unknown key '${k}' (want ${[...known].join(", ")})`);
@@ -94,26 +95,26 @@ export function loadHub(file) {
     const list = Array.isArray(v) ? v : [v];
     const out = [];
     for (const e of list) {
-      const dir = typeof e === "string" ? e : e && typeof e === "object" ? e.dir || e.path : null;
-      if (!dir || typeof dir !== "string") { hub.errors.push(`hub ${key}: each entry is a path or {dir, workspace}`); continue; }
-      out.push({ dir: path.resolve(base, expandHome(dir.trim())), workspace: e && typeof e === "object" && e.workspace != null ? workspaceId(e.workspace) || null : null });
+      const dir = typeof e === "string" ? e : isYamlMapping(e) ? e.dir || e.path : null;
+      if (!dir || typeof dir !== "string" || !dir.trim()) { hub.errors.push(`hub ${key}: each entry is a path or {dir, workspace}`); continue; }
+      out.push({ dir: path.resolve(base, expandHome(dir.trim())), workspace: isYamlMapping(e) && e.workspace != null ? workspaceId(e.workspace) || null : null });
     }
     return out;
   };
   hub.labels = entries("labels");
   hub.specs = entries("specs");
   if (raw.workspaces != null) {
-    if (typeof raw.workspaces !== "object" || Array.isArray(raw.workspaces)) hub.errors.push("hub workspaces must be a mapping of id: {title, project, owner}");
+    if (!isYamlMapping(raw.workspaces)) hub.errors.push("hub workspaces must be a mapping of id: {title, project, owner}");
     else for (const [k, v] of Object.entries(raw.workspaces)) {
       const id = workspaceId(k);
       if (!id) { hub.warnings.push(`hub workspaces: bad id '${k}'`); continue; }
-      const o = v && typeof v === "object" ? v : {};
+      const o = isYamlMapping(v) ? v : {};
       hub.workspaces[id] = { id, title: o.title != null ? String(o.title) : null, project: o.project != null ? String(o.project) : null, owner: o.owner != null ? String(o.owner) : null };
     }
   }
   for (const k of ["port", "host", "reviewer", "project_name", "title"]) if (raw[k] != null) hub[k] = String(raw[k]);
   if (raw.locator_roots != null) {
-    if (typeof raw.locator_roots !== "object" || Array.isArray(raw.locator_roots)) hub.errors.push("hub locator_roots must be a mapping of scheme: path");
+    if (!isYamlMapping(raw.locator_roots)) hub.errors.push("hub locator_roots must be a mapping of scheme: path");
     else for (const [k, v] of Object.entries(raw.locator_roots)) {
       const scheme = normScheme(k);
       if (!SCHEME_RE.test(scheme) || typeof v !== "string" || !v.trim()) { hub.errors.push(`hub locator_roots: bad entry '${k}: ${v}' (want scheme: path)`); continue; }

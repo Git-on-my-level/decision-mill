@@ -7,9 +7,9 @@ import { LOCATOR_ROOTS, LOCATOR_PREFIX, DELEGATED_PATHS } from "./config.js";
 import { DEFAULT_DECISIONS } from "./specset.js";
 import { effectiveOptions, optionFor } from "./options.js";
 
-export const ID_KINDS = ["DIV", "INV", "FC", "UNK", "FEAT", "DEC", "GEN"];
+const ID_KINDS = ["DIV", "INV", "FC", "UNK", "FEAT", "DEC", "GEN"];
 const KIND_ALT = ID_KINDS.join("|");
-export const ID_RE = new RegExp(`^(${KIND_ALT})-[A-Z0-9]+-\\d+$`);
+const ID_RE = new RegExp(`^(${KIND_ALT})-[A-Z0-9]+-\\d+$`);
 const HEADING_RE = new RegExp(`^###\\s+((?:${KIND_ALT})-[A-Z0-9]+-\\d+)\\s+—\\s+(.+?)\\s*$`);
 // A heading that *looks* like an adjudicable item but fails HEADING_RE must be
 // reported, never silently skipped (a plain "-" instead of "—" used to make an
@@ -19,20 +19,20 @@ const NEAR_HEADING_RE = new RegExp(`^###\\s+(?:(?:${KIND_ALT})\\b|[A-Z]{2,5}-[A-
 export const NEW_ID_RE = new RegExp(`^(${KIND_ALT})-[A-Z0-9]+-\\d{3}$`);
 
 // Vocabularies from specs/FORMAT.md v1.
-export const KINDS = new Set(["divergence", "invariant", "failure-case", "unknown", "feature", "decision", "general"]);
-export const STATUSES = new Set(["open", "decided", "needs-metrics", "team"]);
-export const SIMPLE_DECISIONS = new Set(["keep", "change", "toss", "accept", "reject", "defer", "file"]);
+const KINDS = new Set(["divergence", "invariant", "failure-case", "unknown", "feature", "decision", "general"]);
+const STATUSES = new Set(["open", "decided", "needs-metrics", "team"]);
+const SIMPLE_DECISIONS = new Set(["keep", "change", "toss", "accept", "reject", "defer", "file"]);
 // Canonical vocabulary is keep|change|defer|file|unify-on-<x>. `toss` and `accept`
 // are legacy spellings (the UI always said "Change"/"Keep" but stored these ids) —
 // parsers must still accept and render them; writers normalize through this map.
 // A spec set that declares one of them (decision-mill.yaml) stores it as declared.
-export const LEGACY_DECISIONS = { toss: "change", accept: "keep" };
+const LEGACY_DECISIONS = { toss: "change", accept: "keep" };
 export const canonicalDecision = (d, declared) => (declared && declared.has(d) ? d : LEGACY_DECISIONS[d] || d);
-export const CONFIDENCES = new Set(["high", "med", "low"]);
-export const UNIFY_RE = /^unify-on-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const CONFIDENCES = new Set(["high", "med", "low"]);
+const UNIFY_RE = /^unify-on-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const LINES_RE = /^\d+(-\d+)?(,\d+(-\d+)?)*$/;
 // `change` needs one of these prefixes on its decision_detail (FORMAT.md).
-export const CHANGE_PREFIX_RE = /^(remove|change|resolved|moot):/;
+const CHANGE_PREFIX_RE = /^(remove|change|resolved|moot):/;
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const schemesOf = (opts) => (opts && opts.schemes && opts.schemes.length ? opts.schemes : Object.keys(LOCATOR_ROOTS));
 
@@ -213,7 +213,7 @@ export function validateSpecText(text, slug, opts = {}) {
       warns.push(...eff.warnings.map((w) => `${it.id}: ${w}`));
     }
     if (eff && eff.own) {
-      if (meta.decision != null && !optionFor(eff, meta.decision)) {
+      if (meta.decision != null && (meta.decision === "unify" || !optionFor(eff, meta.decision))) {
         warns.push(`${it.id}: decision '${meta.decision}' is not one of this card's options (want ${eff.options.filter((o) => o.id !== "unify").map((o) => o.id).join("|")})`);
       }
     } else if (meta.decision != null && !isValidDecision(meta.decision, declared)) {
@@ -270,7 +270,7 @@ export function validateSpecText(text, slug, opts = {}) {
 // The rules that keep a decision readable once the spec is disposed of. Shared by
 // the validator and the spec header (they used to live only in validate.js, so the
 // UI header showed fewer warnings than the README promised).
-export function decisionWarnings(it, { declared = new Set(), decisions = null } = {}) {
+function decisionWarnings(it, { declared = new Set(), decisions = null } = {}) {
   const out = [];
   const d = it.meta.decision;
   if (d == null) return out;
@@ -344,7 +344,7 @@ export function checkLocators(items, exists, opts = {}) {
 }
 
 // The <CAP> code of an id (`DEC-FLAGS-001` -> `FLAGS`).
-export const capCode = (id) => String(id).split("-")[1] || "";
+const capCode = (id) => String(id).split("-")[1] || "";
 
 // Ids are permanent references, so one <CAP> code belongs to one spec file. Given
 // [{slug, items}] for a whole set, returns slug -> warnings for every file that

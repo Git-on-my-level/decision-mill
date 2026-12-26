@@ -16,12 +16,13 @@ import path from "node:path";
 import * as yaml from "js-yaml";
 
 export const ARCHIVE_DIR = "_archive";
-export const STATUSES = ["active", "paused", "done", "archived"];
-export const STALE_DAYS = 7;
-export const WORKSPACE_FILE = "workspace.yaml";
-export const DEFAULT_WORKSPACE = "default";
+const STATUSES = ["active", "paused", "done", "archived"];
+const STALE_DAYS = 7;
+const WORKSPACE_FILE = "workspace.yaml";
+const DEFAULT_WORKSPACE = "default";
 // Seconds a card takes when the task does not say (minutes_per_round).
-export const DEFAULT_CARD_SECONDS = 20;
+const DEFAULT_CARD_SECONDS = 20;
+const numOrNaN = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
 
 export const workspaceId = (s) => String(s ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
@@ -64,7 +65,7 @@ export function parseEnough(v) {
     out[k] = v[k];
   }
   if (v.ci_half_width != null) {
-    const x = v.ci_half_width === "" || typeof v.ci_half_width === "boolean" ? NaN : Number(v.ci_half_width);
+    const x = numOrNaN(v.ci_half_width);
     if (!Number.isFinite(x) || x <= 0 || x >= 1) return { error: "enough_when.ci_half_width must be between 0 and 1 (0.1 = ±10 points)" };
     out.ci_half_width = x;
     if (v.model != null) out.model = String(v.model);
@@ -84,7 +85,7 @@ export function normalizePurpose(raw, warnings = []) {
     out.enough_when = e && !e.error ? e : e && e.text ? { text: e.text } : null;
   }
   if (r.minutes_per_round != null) {
-    const n = r.minutes_per_round === "" || typeof r.minutes_per_round === "boolean" ? NaN : Number(r.minutes_per_round);
+    const n = numOrNaN(r.minutes_per_round);
     if (!Number.isFinite(n) || n <= 0) warnings.push("minutes_per_round must be a positive number");
     else out.minutes_per_round = n;
   }
@@ -175,7 +176,11 @@ export function archiveTask(entry) {
   if (fs.existsSync(dest)) return { error: `${ARCHIVE_DIR}/${path.basename(entry.dir)} already exists; rename one of them first` };
   if (entry.isRoot) return { error: "this labels root is itself the task; move it by hand" };
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.renameSync(entry.dir, dest);
+  try { fs.renameSync(entry.dir, dest); }
+  catch (e) {
+    if (["ENOENT", "EEXIST", "ENOTEMPTY"].includes(e.code)) return { error: `could not archive ${path.basename(entry.dir)}: ${e.code}` };
+    throw e;
+  }
   return { dir: dest };
 }
 export function restoreTask(entry) {
@@ -183,7 +188,11 @@ export function restoreTask(entry) {
   if (entry.isRoot) return { error: "this labels root is itself the task; move it by hand" };
   const dest = path.join(entry.root, path.basename(entry.dir));
   if (fs.existsSync(dest)) return { error: `${path.basename(entry.dir)} already exists outside the archive; rename one of them first` };
-  fs.renameSync(entry.dir, dest);
+  try { fs.renameSync(entry.dir, dest); }
+  catch (e) {
+    if (["ENOENT", "EEXIST", "ENOTEMPTY"].includes(e.code)) return { error: `could not restore ${path.basename(entry.dir)}: ${e.code}` };
+    throw e;
+  }
   return { dir: dest };
 }
 

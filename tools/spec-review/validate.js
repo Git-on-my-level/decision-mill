@@ -23,7 +23,12 @@ if (args.includes("--help") || args.includes("-h")) {
 }
 for (let i = 0; i < args.length; i++) {
   const a = args[i].split("=")[0];
-  if (a === "--specs" || a === "--labels" || a === "--hub") { if (!args[i].includes("=")) i++; continue; }
+  if (a === "--specs" || a === "--labels" || a === "--hub") {
+    if (!args[i].includes("=")) {
+      if (args[++i] == null) { console.error(`validate.js: ${a} needs a value (see --help)`); process.exit(2); }
+    }
+    continue;
+  }
   if (!KNOWN.has(a)) { console.error(`validate.js: unknown argument '${args[i]}' (see --help)`); process.exit(2); }
 }
 

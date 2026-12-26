@@ -24,10 +24,10 @@ import { normalizeOptionLibrary } from "./options.js";
 import { normalizeLifecycle } from "./lifecycle.js";
 
 export const SET_CONFIG_FILE = "decision-mill.yaml";
-export const KNOWN_KEYS = new Set(["instructions", "decisions", "options", "locator_roots", "workspace", "status", "decision"]);
-export const TONES = new Set(["positive", "negative", "neutral", "unify"]);
+const KNOWN_KEYS = new Set(["instructions", "decisions", "options", "locator_roots", "workspace", "status", "decision"]);
+const TONES = new Set(["positive", "negative", "neutral", "unify"]);
 // Keys spec mode's keyboard model owns; a decision may not bind them.
-export const RESERVED_SPEC_KEYS = new Set(["j", "k", "u", "e", "i", "?", "/", " ", "escape", "enter"]);
+const RESERVED_SPEC_KEYS = new Set(["j", "k", "u", "e", "i", "?", "/", " ", "escape", "enter"]);
 const DECISION_ID_RE = /^[a-z][a-z0-9_-]*$/;
 const ITEM_KINDS = new Set(["divergence", "invariant", "failure-case", "unknown", "feature", "decision", "general"]);
 
@@ -135,7 +135,7 @@ export function loadSpecSetConfig(dir) {
     out.options = n.options;
   }
   if (raw.locator_roots != null) {
-    if (typeof raw.locator_roots !== "object" || Array.isArray(raw.locator_roots)) {
+    if (typeof raw.locator_roots !== "object" || Array.isArray(raw.locator_roots) || raw.locator_roots instanceof Date || ArrayBuffer.isView(raw.locator_roots)) {
       out.errors.push(`${SET_CONFIG_FILE}: locator_roots must be a mapping of scheme: path`);
     } else {
       for (const [k, v] of Object.entries(raw.locator_roots)) {
@@ -184,6 +184,6 @@ export function splitLocator(locator, roots) {
   if (!Object.hasOwn(roots, scheme)) return { error: `unknown locator scheme '${scheme}:' (declared: ${want})` };
   const rel = s.slice(colon + 1).replace(/\/+$/, "");
   if (!rel) return { error: "empty locator path" };
-  if (rel.startsWith("/") || rel.startsWith("\\") || rel.startsWith("~") || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..") || rel.split(/[\\/]/)[0] === ".") return { error: "invalid locator path (use a path relative to the root)" };
+  if (rel.includes("\0") || rel.startsWith("/") || rel.startsWith("\\") || rel.startsWith("~") || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..") || rel.split(/[\\/]/)[0] === ".") return { error: "invalid locator path (use a path relative to the root)" };
   return { scheme, rel, root: roots[scheme] };
 }

@@ -6,7 +6,7 @@
 (() => {
 
 const HEADING_RE = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
-const FENCE_RE = /^\s*(```|~~~)/;
+const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})/;
 
 // Plain text of a heading: emphasis, code ticks and links reduced to their text.
 function headingText(s) {
@@ -23,12 +23,17 @@ function headingText(s) {
 // the first heading is the "intro" block; a body with no headings is one "body"
 // block. Headings inside code fences are ignored. Duplicate anchors get " (2)".
 function splitSections(body) {
-  const lines = String(body ?? "").split("\n");
-  let inFence = false;
+  const lines = String(body ?? "").split(/\r?\n/);
+  let fence = null;
   const heads = [];
   for (let i = 0; i < lines.length; i++) {
-    if (FENCE_RE.test(lines[i])) { inFence = !inFence; continue; }
-    if (inFence) continue;
+    if (fence) {
+      const close = new RegExp(`^\\s*${fence[0]}{${fence.length},}\\s*$`);
+      if (close.test(lines[i])) fence = null;
+      continue;
+    }
+    const fm = FENCE_OPEN_RE.exec(lines[i]);
+    if (fm) { fence = fm[1]; continue; }
     const m = HEADING_RE.exec(lines[i]);
     if (m) heads.push({ line: i, level: m[1].length, text: headingText(m[2]) });
   }
@@ -82,9 +87,12 @@ function locateQuote(text, quote, start) {
       if (/\s/.test(t[i])) { if (flat.endsWith(" ")) continue; flat += " "; } else flat += t[i];
       map.push(i);
     }
-    const j = flat.indexOf(nq);
-    if (j === -1) return null;
-    return { start: map[j], end: map[j + nq.length - 1] + 1 };
+    let bestFlat = null;
+    for (let j = flat.indexOf(nq); j !== -1; j = flat.indexOf(nq, j + 1)) {
+      if (bestFlat == null || (Number.isFinite(s) && s >= 0 && Math.abs(map[j] - s) < Math.abs(map[bestFlat] - s))) bestFlat = j;
+    }
+    if (bestFlat == null) return null;
+    return { start: map[bestFlat], end: map[bestFlat + nq.length - 1] + 1 };
   }
   return { start: best, end: best + q.length };
 }

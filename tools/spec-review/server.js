@@ -7,6 +7,7 @@
 // Binds to loopback by default. All client URLs are relative, so it works behind
 // a reverse proxy mounted at "/" (e.g. `tailscale serve`).
 
+import crypto from "node:crypto";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -109,11 +110,17 @@ function setConfig(set) {
 
 // Warnings that need the whole set: a <CAP> code or id reused across files.
 function setWarnings(set) {
-  return crossFileWarnings(specFiles(set).map((f) => ({ slug: f.replace(/\.md$/, ""), items: parseSpec(fs.readFileSync(path.join(set.dir, f), "utf8")).items })));
+  const files = [];
+  for (const f of specFiles(set)) {
+    try { files.push({ slug: f.replace(/\.md$/, ""), items: parseSpec(fs.readFileSync(path.join(set.dir, f), "utf8")).items }); }
+    catch (e) { if (e.code !== "ENOENT") throw e; }
+  }
+  return crossFileWarnings(files);
 }
 
 const specFiles = (set) => listSpecs(set.dir);
 const specSummary = (set, file) => summarizeSpec(set.dir, file);
+const NOT_FOUND_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"]);
 
 // `<scheme>:<path>` -> a file under that scheme's root (several roots may be
 // declared: LOCATOR_ROOTS, and a set's decision-mill.yaml locator_roots).
@@ -123,15 +130,22 @@ function resolveLocator(locator, roots) {
   if (sp.error) throw new HttpError(400, sp.error);
   const { scheme, rel, root } = sp;
   const base = path.resolve(root);
-  if (!fs.existsSync(base)) throw new HttpError(404, `checkout for ${scheme}: not found at ${base} (set LOCATOR_ROOTS or REPO_ROOT)`);
+  let baseReal;
+  try { baseReal = fs.realpathSync(base); } catch (e) {
+    if (NOT_FOUND_CODES.has(e.code)) throw new HttpError(404, `checkout for ${scheme}: not found at ${base} (set LOCATOR_ROOTS or REPO_ROOT)`);
+    throw e;
+  }
   const within = (dir, target) => {
     const prefix = dir.endsWith(path.sep) ? dir : dir + path.sep;
     return target === dir || target.startsWith(prefix);
   };
   const abs = path.resolve(base, rel);
   if (!within(base, abs)) throw new HttpError(400, "locator escapes its root");
-  if (fs.existsSync(abs) && !within(fs.realpathSync(base), fs.realpathSync(abs))) {
-    throw new HttpError(400, "locator escapes its root");
+  try {
+    if (!within(baseReal, fs.realpathSync(abs))) throw new HttpError(400, "locator escapes its root");
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    if (!NOT_FOUND_CODES.has(e.code)) throw e;
   }
   return { scheme, rel, abs, root: base };
 }
@@ -198,9 +212,10 @@ function writeAllowed(req) {
   const origin = req.headers.origin;
   if (!origin) return null; // curl, agents, same-origin GET-initiated fetches
   let oh;
-  try { oh = new URL(origin).host; } catch { return "bad Origin header"; }
+  try { oh = new URL(origin).host.toLowerCase(); } catch { return "bad Origin header"; }
+  if (!oh) return "bad Origin header";
   const hosts = [req.headers.host, req.headers["x-forwarded-host"]].filter(Boolean)
-    .flatMap((h) => String(h).split(",")).map((h) => h.trim().toLowerCase());
+    .flatMap((h) => String(h).split(",")).map((h) => h.trim().toLowerCase()).filter(Boolean);
   if (hosts.includes(oh) || req.headers["tailscale-user-login"]) return null;
   return `cross-origin write refused (Origin ${oh})`;
 }
@@ -252,7 +267,7 @@ function serveStatic(res, filePath) {
 const server = http.createServer(async (req, res) => {
   try {
     let u;
-    try { u = new URL(req.url, `http://localhost:${PORT}`); } catch { throw new HttpError(400, "bad request URL"); }
+    try { u = new URL(req.url, "http://localhost"); } catch { throw new HttpError(400, "bad request URL"); }
     const p = u.pathname;
     if (req.method === "POST") {
       const refused = writeAllowed(req);
@@ -293,7 +308,11 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/specs" && req.method === "GET") {
       const set = setFor(u);
       const { cfg, roots } = setConfig(set);
-      return json(res, 200, { set: set.id, specsDir: set.dir, repoRoot: REPO_ROOT, config: publicSetConfig(cfg, roots), specs: specFiles(set).map((f) => specSummary(set, f)) });
+      const specs = [];
+      for (const f of specFiles(set)) {
+        try { specs.push(specSummary(set, f)); } catch (e) { if (e.code !== "ENOENT") throw e; }
+      }
+      return json(res, 200, { set: set.id, specsDir: set.dir, repoRoot: REPO_ROOT, config: publicSetConfig(cfg, roots), specs });
     }
 
     if (p === "/api/specs/wait" && req.method === "GET") {
@@ -363,7 +382,9 @@ const server = http.createServer(async (req, res) => {
       const set = setFor(u);
       const file = `${m[1]}.md`;
       if (!specFiles(set).includes(file)) return json(res, 404, { error: "unknown spec" });
-      const text = fs.readFileSync(path.join(set.dir, file), "utf8");
+      let text;
+      try { text = fs.readFileSync(path.join(set.dir, file), "utf8"); }
+      catch (e) { if (e.code === "ENOENT") return json(res, 404, { error: "unknown spec" }); throw e; }
       const { opts } = setConfig(set);
       const { frontmatter, items, errors, warnings } = validateSpecText(text, m[1], opts);
       warnings.push(...(setWarnings(set).get(m[1]) || []));
@@ -380,11 +401,16 @@ const server = http.createServer(async (req, res) => {
       const by = String((typeof body.by === "string" && body.by.trim()) || reviewerFor(req)).slice(0, 64);
       const now = new Date();
       const stamp = localStamp(now);
-      const text = fs.readFileSync(file, "utf8");
+      let text;
+      try { text = fs.readFileSync(file, "utf8"); }
+      catch (e) { if (e.code === "ENOENT") return json(res, 404, { error: "unknown spec" }); throw e; }
       const sc = setConfig(set);
       let updated;
       if (body.action === "decision") {
         if (!body.decision) return json(res, 400, { error: "decision required" });
+        if (body.decision_detail != null && typeof body.decision_detail === "object") {
+          return json(res, 400, { error: "decision_detail must be a string (or null)" });
+        }
         // Legacy spellings (toss/accept) are accepted from old clients but the
         // stored value is always canonical — Keep = good as-is, Change = needs
         // adjustment per the recorded recommendation. An id the set declares in
@@ -444,6 +470,9 @@ const server = http.createServer(async (req, res) => {
           meta.notes.push({ at: stamp, by, text: `status: ${from} → ${body.status}` });
         });
       } else if (body.action === "explanation") {
+        if (body.explanation != null && typeof body.explanation === "object") {
+          return json(res, 400, { error: "explanation must be a string (or null)" });
+        }
         const expl = body.explanation == null ? null : String(body.explanation).trim().slice(0, 1600);
         updated = updateItem(text, id, (meta) => {
           meta.explanation = expl || null;
@@ -461,7 +490,7 @@ const server = http.createServer(async (req, res) => {
         if (mtr && (!Array.isArray(mtr.points) || !mtr.points.length || mtr.points.length > 4)) {
           return json(res, 400, { error: "metrics.points must be a list of 1-4 points" });
         }
-        if (mtr && mtr.points.some((pt) => !pt || typeof pt !== "object" || Array.isArray(pt) || !pt.label || pt.value == null || pt.value === "")) {
+        if (mtr && mtr.points.some((pt) => !pt || typeof pt !== "object" || Array.isArray(pt) || typeof pt.label !== "string" || !pt.label.trim() || pt.value == null || (typeof pt.value === "string" ? !pt.value.trim() : typeof pt.value === "object"))) {
           return json(res, 400, { error: "every metrics point needs label and value" });
         }
         updated = updateItem(text, id, (meta) => {
@@ -481,6 +510,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error: "title and meta required" });
         }
         if (/[\r\n]/.test(title)) return json(res, 400, { error: "title must be a single line" });
+        if (body.prose != null && typeof body.prose !== "string") return json(res, 400, { error: "prose must be a string" });
         if (body.meta.id != null && String(body.meta.id) !== id) return json(res, 400, { error: "url id and meta.id disagree" });
         if (body.meta.notes != null && !Array.isArray(body.meta.notes)) {
           return json(res, 400, { error: "meta.notes must be a list" });
@@ -505,9 +535,8 @@ const server = http.createServer(async (req, res) => {
       if (updated !== text) {
         // Atomic-ish write: same-directory temp + rename, so a crash mid-write can
         // never leave a spec file truncated.
-        const tmp = `${file}.tmp-${process.pid}`;
-        fs.writeFileSync(tmp, updated);
-        try { fs.renameSync(tmp, file); }
+        const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+        try { fs.writeFileSync(tmp, updated); fs.renameSync(tmp, file); }
         catch (e) { try { fs.unlinkSync(tmp); } catch { /* already gone */ } throw e; }
       }
       const { items } = parseSpec(updated);
@@ -522,14 +551,16 @@ const server = http.createServer(async (req, res) => {
       // global roots apply.
       const roots = u.searchParams.get("set") ? setConfig(setFor(u)).roots : LOCATOR_ROOTS;
       const { scheme, rel, abs, root } = resolveLocator(locator, roots);
+      const notFound = () => json(res, 404, { error: `not found in ${scheme}: checkout (${root}): ${rel}`, rel, suggestions: suggestLocators(scheme, root, rel) });
       let stat;
       try { stat = fs.statSync(abs); } catch (e) {
-        if (e.code === "ENOENT") return json(res, 404, { error: `not found in ${scheme}: checkout (${root}): ${rel}`, rel, suggestions: suggestLocators(scheme, root, rel) });
+        if (NOT_FOUND_CODES.has(e.code)) return notFound();
         throw e;
       }
       if (stat.isDirectory()) {
         const baseRel = rel.replace(/\/+$/, "");
-        const names = fs.readdirSync(abs).sort();
+        let names;
+        try { names = fs.readdirSync(abs).sort(); } catch (e) { if (NOT_FOUND_CODES.has(e.code)) return notFound(); throw e; }
         const entries = names.slice(0, 200).map((name) => {
           let dir = false;
           try { dir = fs.statSync(path.join(abs, name)).isDirectory(); } catch { /* broken symlink */ }
@@ -539,7 +570,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (!stat.isFile()) return json(res, 400, { error: "not a regular file" });
       if (stat.size > 5e6) return json(res, 413, { error: "file too large" });
-      const raw = fs.readFileSync(abs, "utf8");
+      let raw;
+      try { raw = fs.readFileSync(abs, "utf8"); } catch (e) { if (NOT_FOUND_CODES.has(e.code)) return notFound(); throw e; }
       const all = raw.split("\n");
       // A trailing newline yields a phantom final empty element; don't count it.
       if (all.length > 1 && all[all.length - 1] === "") all.pop();
@@ -570,11 +602,15 @@ const server = http.createServer(async (req, res) => {
       const set = setFor(u);
       const { cfg, opts } = setConfig(set);
       const cross = setWarnings(set);
-      const results = specFiles(set).map((f) => {
+      const results = [];
+      for (const f of specFiles(set)) {
+        let raw;
+        try { raw = fs.readFileSync(path.join(set.dir, f), "utf8"); }
+        catch (e) { if (e.code === "ENOENT") continue; throw e; }
         const slug = f.replace(/\.md$/, "");
-        const { errors, warnings } = validateSpecText(fs.readFileSync(path.join(set.dir, f), "utf8"), slug, opts);
-        return { set: set.id, slug, errors, warnings: [...warnings, ...(cross.get(slug) || [])] };
-      });
+        const { errors, warnings } = validateSpecText(raw, slug, opts);
+        results.push({ set: set.id, slug, errors, warnings: [...warnings, ...(cross.get(slug) || [])] });
+      }
       return json(res, 200, { results, config: { errors: cfg.errors, warnings: cfg.warnings }, ok: !cfg.errors.length && results.every((r) => r.errors.length === 0) });
     }
 
@@ -608,15 +644,29 @@ if (!availableSets().length && !LABELS_ROOTS.length) {
   process.exit(2);
 }
 
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+  console.error("decision-mill: bad port (want 1-65535)");
+  process.exit(2);
+}
+
 server.on("error", (e) => {
   if (e.code === "EADDRINUSE") console.error(`decision-mill: port ${PORT} already in use — set PORT=<other>`);
   else console.error("decision-mill:", e.message);
   process.exit(2);
 });
 
+const shutdown = () => {
+  server.close(() => process.exit(0));
+  server.closeAllConnections();
+  setTimeout(() => process.exit(0), 1000).unref();
+};
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
+
 server.listen(PORT, HOST, () => {
   const shown = HOST.includes(":") ? `[${HOST}]` : HOST;
-  const base = `http://${shown}:${PORT}`;
+  const listenPort = server.address()?.port ?? PORT;
+  const base = `http://${shown}:${listenPort}`;
   const missing = (r) => (fs.existsSync(r) ? "" : "  (MISSING)");
   console.log(`decision-mill: ${base}/`);
   if (HUB) {

@@ -182,17 +182,18 @@ function parse(name, tokens, literal) {
 // Take the flags that work anywhere off the line, leaving the command's own words.
 function splitGlobals(argv) {
   const end = argv.indexOf("--");
-  const out = { words: [], literal: end === -1 ? [] : argv.slice(end + 1), help: false, text: false, bad: null };
+  const out = { words: [], literal: end === -1 ? [] : argv.slice(end + 1), help: false, text: false, explicitJson: false, bad: null };
   const tokens = end === -1 ? argv : argv.slice(0, end);
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t === "--help" || t === "-h") out.help = true;
-    else if (t === "--json" || t === "--text") out.text = t === "--text";
+    else if (t === "--json" || t === "--text") { out.text = t === "--text"; out.explicitJson = t === "--json"; }
     else if (t === "--output" || t.startsWith("--output=")) {
       const v = t === "--output" ? tokens[++i] : t.slice("--output=".length);
       if (v === "--help" || v === "-h") out.help = true;
       if (v !== "json" && v !== "text") out.bad = v ? `bad --output '${brief(v)}' (want json or text)` : "--output needs a value (json or text)";
       out.text = v === "text";
+      out.explicitJson = v === "json";
     } else out.words.push(t);
   }
   return out;
@@ -221,7 +222,7 @@ export async function main(argv) {
       if (hit.rest.length) throw usage(`unexpected argument '${brief(hit.rest[0])}' for help`, "decision-mill help");
       if (g.bad) throw usage(g.bad, "decision-mill help");
       const all = words.length < g.words.length - 1;
-      process.stdout.write(all && !words.length && argv.some((a, i) => a === "--json" || a === "--output=json" || (a === "json" && argv[i - 1] === "--output")) ? `${JSON.stringify(catalog())}\n` : helpFor(hit));
+      process.stdout.write(all && !words.length && g.explicitJson ? `${JSON.stringify(catalog())}\n` : helpFor(hit));
       return EXIT.ok;
     }
     const hit = lookup(g.words);

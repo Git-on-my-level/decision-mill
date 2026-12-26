@@ -38,7 +38,7 @@ function page(data, key, rows, { limit, cursor = 0, all }) {
   let take = Math.min(limit ?? (all ? Infinity : 20), Math.max(0, rows.length - cursor));
   const build = () => {
     const end = cursor + take;
-    return { ...prune(data), [key]: rows.slice(cursor, end).map(prune), total: rows.length, ...(end < rows.length ? { next_cursor: end } : {}) };
+    return { ...prune(data), [key]: rows.slice(cursor, end).map(prune), total: rows.length, ...(end < rows.length && take > 0 ? { next_cursor: end } : {}) };
   };
   if (!all && limit == null) while (take > 1 && Buffer.byteLength(JSON.stringify(build())) > 4000) take--;
   return build();
@@ -69,7 +69,7 @@ async function targetOf(ref) {
       const { HUB } = await import("./config.js");
       if (HUB.labels.length || HUB.specs.length) return { kind: "hub", file: abs };
     }
-  } else {
+  } else if (st.isDirectory()) {
     if (discoverTasks([abs]).length) return { kind: "labels", dir };
     const { specFiles } = await import("./spec-state.js");
     if (specFiles(abs).length) return { kind: "specs", dir };
@@ -127,7 +127,9 @@ async function serve(ref, o) {
   const { HUB } = await import("./config.js");
   const hub = t.kind === "hub" ? HUB : null;
   const host = o.host || process.env.HOST || hub?.host || "127.0.0.1";
-  const port = o.port || Number(process.env.PORT) || Number(hub?.port) || 4599;
+  const rawPort = o.port ?? (process.env.PORT || hub?.port || 4599);
+  const port = Number(rawPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new CliError("usage", `bad port '${rawPort}' (want 1-65535)`, { next: "decision-mill serve --help" });
   const base = baseUrl(host, port);
   const roots = hub ? [...hub.specs, ...hub.labels].map((e) => e.dir) : [t.dir];
   const stopCmd = `decision-mill stop --port ${port}${host === "127.0.0.1" ? "" : ` --host ${quote(host)}`}`;
@@ -143,7 +145,7 @@ async function serve(ref, o) {
 
   const there = await probe(base);
   if (there) {
-    const has = there.instance?.host === os.hostname() ? there.instance.roots : [];
+    const has = there.instance?.host === os.hostname() && Array.isArray(there.instance.roots) ? there.instance.roots : [];
     if (roots.every((r) => has.includes(r) || (t.kind === "task" && has.includes(path.dirname(r))))) {
       // Reusing a server that records someone else would misattribute the answers.
       const named = (r) => (r ? `as '${r}'` : "without a fixed reviewer");

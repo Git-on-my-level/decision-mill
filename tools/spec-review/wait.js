@@ -19,7 +19,7 @@
 import { parseDuration, parseUntil, waitLoop } from "./lib/wait.js";
 
 const argv = process.argv.slice(2);
-const flag = (name) => { const i = argv.findIndex((a) => a === name || a.startsWith(`${name}=`)); if (i === -1) return null; return argv[i].includes("=") ? argv[i].slice(argv[i].indexOf("=") + 1) : argv[i + 1] ?? null; };
+const flag = (name) => { const i = argv.findIndex((a) => a === name || a.startsWith(`${name}=`)); if (i === -1) return null; return argv[i].includes("=") ? argv[i].slice(argv[i].indexOf("=") + 1) : argv[i + 1] ?? ""; };
 if (argv.includes("--help") || argv.includes("-h")) {
   console.log("usage: node wait.js --url http://127.0.0.1:PORT [--until all-decided|no-open|decided>=N|change] [--spec SLUG] [--set ID] [--timeout 3h] [--since ETAG] [--json]");
   process.exit(0);

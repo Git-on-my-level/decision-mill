@@ -237,3 +237,14 @@ test("comments hardening: whitespace/array offsets, explicit bad comment_id, str
     assert.deepEqual(liveComments(all).map((c) => c.comment_id), ["c-a", "c-b"], "equal timestamps tie-break deterministically by comment_id");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("comment-logic hardening: CRLF headings, mismatched code fences, and nearest whitespace-normalized quote", () => {
+  const crlf = "```md\r\n~~~\r\n## Fake\r\n```\r\n## A ##\r\nbody a\r\n## B\r\nbody b\r\n";
+  const secs = CL.splitSections(crlf);
+  assert.deepEqual(secs.map((s) => s.anchor), ["intro", "A", "B"]);
+  // Two whitespace-normalized matches: pick the one nearest `start`.
+  const text = "foo  bar ... baz ... foo\nbar";
+  const secondIdx = text.lastIndexOf("foo");
+  assert.deepEqual(CL.locateQuote(text, "foo bar", secondIdx), { start: secondIdx, end: text.length });
+  assert.deepEqual(CL.locateQuote(text, "foo bar", 0), { start: 0, end: 8 });
+});

@@ -95,5 +95,6 @@ export function speakerResults(t, labels, reviewer) {
 export function exportTruth(dir, result) {
   fs.mkdirSync(path.join(dir,'build'),{recursive:true});
   const file=path.join(dir,'build/truth.json'),tmp=`${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp,JSON.stringify(result.truth,null,2)+'\n');fs.renameSync(tmp,file);
+  try { fs.writeFileSync(tmp,JSON.stringify(result.truth,null,2)+'\n');fs.renameSync(tmp,file); }
+  catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
 }

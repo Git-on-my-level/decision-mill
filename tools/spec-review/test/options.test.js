@@ -187,3 +187,18 @@ test("HTTP: card options on the flag-review example — write path, accept, requ
     assert.match(srv.output(), /options graduate extend ops_kill kill/, "startup banner lists the library");
   } finally { await srv.stop(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("optionFor and validateSpecText reject bare unify and malformed unify-on slugs on cards with options", () => {
+  const div = effectiveOptions(card({ options: [{ id: "web", label: "Web" }] }, "divergence", "DIV-X-001"), { decisions: DEFAULT_DECISIONS });
+  assert.equal(optionFor(div, "unify-on-web")?.id, "unify");
+  assert.equal(optionFor(div, "unify-on-"), null);
+  assert.equal(optionFor(div, "unify-on-BAD SLUG!"), null);
+  const badSpec = `---\nspec: s\ntitle: T\nstatus: draft\nbaseline: abc\n---\n\n`
+    + `### DIV-S-001 — one\n\n\`\`\`adjudication\nid: DIV-S-001\nkind: divergence\noptions: [{id: web, label: Web}]\nstatus: decided\ndecision: unify\n\`\`\`\n\n`
+    + `### DIV-S-002 — two\n\n\`\`\`adjudication\nid: DIV-S-002\nkind: divergence\noptions: [{id: web, label: Web}]\nstatus: decided\ndecision: unify-on-\n\`\`\`\n\n`
+    + `### DIV-S-003 — three\n\n\`\`\`adjudication\nid: DIV-S-003\nkind: divergence\noptions: [{id: web, label: Web}]\nstatus: decided\ndecision: unify-on-web\n\`\`\`\n`;
+  const r = validateSpecText(badSpec, "s", { setDecisions: DEFAULT_DECISIONS });
+  assert.ok(r.warnings.some((w) => /DIV-S-001: decision 'unify' is not one of this card's options/.test(w)));
+  assert.ok(r.warnings.some((w) => /DIV-S-002: decision 'unify-on-' is not one of this card's options/.test(w)));
+  assert.ok(!r.warnings.some((w) => w.startsWith("DIV-S-003:")));
+});

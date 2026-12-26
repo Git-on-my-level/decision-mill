@@ -8,11 +8,11 @@
 
 import crypto from "node:crypto";
 
-export const MAX_REQUEST_TIMEOUT_S = 900;
-export const DEFAULT_REQUEST_TIMEOUT_S = 60;
+const MAX_REQUEST_TIMEOUT_S = 900;
+const DEFAULT_REQUEST_TIMEOUT_S = 60;
 
-export const SPEC_CONDITIONS = "all-decided | no-open | decided>=N | change";
-export const LABEL_CONDITIONS = "wave-ready | round-done | labeled>=N | done | change | commented | commented>=N";
+const SPEC_CONDITIONS = "all-decided | no-open | decided>=N | change";
+const LABEL_CONDITIONS = "wave-ready | round-done | labeled>=N | done | change | commented | commented>=N";
 
 // "3h", "90m", "1h30m", "45s", "2d" or plain seconds -> seconds (null if bad).
 export function parseDuration(v) {

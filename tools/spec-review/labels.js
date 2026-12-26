@@ -64,9 +64,16 @@ const { CliError } = await import("./lib/cli-error.js");
 const VALUES = ["reviewer", "source", "format", "labels", "out", "max-chars", "offset", "limit", "model", "until", "url", "timeout", "standin"];
 const BOOLS = ["json", "fill", "final", "dry-run", "early", "extra", "allow-missing", "allow-stale", "include-labeled"];
 const o = {};
-for (const n of VALUES) { const i = argv.indexOf(`--${n}`); o[n] = i === -1 ? null : argv[i + 1] ?? null; }
+const hasFlag = new Set();
+for (const n of VALUES) {
+  const pref = `--${n}=`;
+  const i = argv.findIndex((a) => a === `--${n}` || a.startsWith(pref));
+  if (i === -1) { o[n] = null; continue; }
+  hasFlag.add(n);
+  o[n] = argv[i].startsWith(pref) ? argv[i].slice(pref.length) : argv[i + 1] ?? "";
+}
 for (const n of BOOLS) o[n] = argv.includes(`--${n}`);
-const positional = argv.slice(1).filter((a, i, arr) => !a.startsWith("--") && !(i > 0 && VALUES.includes(arr[i - 1].replace(/^--/, "")) && arr[i - 1].startsWith("--")));
+const positional = argv.slice(1).filter((a, i, arr) => !a.startsWith("--") && !(i > 0 && arr[i - 1].startsWith("--") && !arr[i - 1].includes("=") && VALUES.includes(arr[i - 1].slice(2))));
 const [ref, file] = positional;
 const die = (code, message) => { console.error(message); process.exit(code); };
 
@@ -99,7 +106,7 @@ async function wait() {
   if (!until) die(1, "wait: --until is required (wave-ready | round-done | labeled:N | done | change | commented | commented:N)");
   const cond = parseUntil(until, "label");
   if (cond.error) die(1, `wait: ${cond.error}`);
-  const totalS = parseDuration(o.timeout ?? "1h");
+  const totalS = parseDuration(hasFlag.has("timeout") ? o.timeout : "1h");
   if (totalS == null) die(1, `wait: bad --timeout '${o.timeout}' (want 3h, 90m, 45s or seconds)`);
   if (!ref) die(1, usage);
   const line = (b) => b ? `${b.labeled}/${b.items} labeled by ${b.reviewer || "—"}${b.waves ? ` · waves ${b.waves.frozen}/${b.waves.count} frozen, state ${b.waves.state}` : b.current != null ? ` · ${b.unit} ${b.current} of ${b.rounds.length} current` : " · all rounds done"}` : "";

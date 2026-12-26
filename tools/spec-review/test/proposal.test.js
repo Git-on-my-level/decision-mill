@@ -190,4 +190,5 @@ test("proposalText tolerates malformed non-object fields and facts", () => {
   });
   assert.match(t, /Title: A → B/);
   assert.match(t, /Owner: Sam/);
+  assert.deepEqual(D.highlightRanges("hello world", "not-an-array"), []);
 });

@@ -41,7 +41,7 @@ function stamp(dir) {
   const st = (f) => { try { const s = fs.statSync(path.join(dir, f)); return `${s.ino}:${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
   return `${st("task.yaml")}|${st("items.jsonl")}|${st("conversations.json")}`;
 }
-export function getTask(entry) {
+function getTask(entry) {
   const key = stamp(entry.dir);
   const hit = cache.get(entry.dir);
   if (hit && hit.key === key) return hit.value;
@@ -53,13 +53,13 @@ export function getTask(entry) {
 
 // The task's rounds: fixed rounds, or (waves mode) the frozen waves, read fresh on
 // every request because an agent freezes the next wave from the CLI.
-export function roundsFor(entry, t) {
+function roundsFor(entry, t) {
   if (!t.task.waves) return { rounds: t.rounds, waves: null, errors: [] };
   const { waves, errors } = readWaves(entry.dir);
   return { rounds: waves.map((w) => ({ n: w.wave, ids: w.ids.filter((id) => t.byId.has(id)), pinned: true, strategy: w.strategy })), waves, errors };
 }
 
-export const modelVerdictsFn = (t) => {
+const modelVerdictsFn = (t) => {
   const pos = new Map(t.task.models.map((m) => [m.id, positiveLabel(m, t.items)]));
   return (it) => t.task.models.map((m) => modelVerdict(m, it, pos.get(m.id)));
 };
@@ -84,7 +84,7 @@ function ownStates(labels, reviewer) {
 // Where a task stands for this reviewer: progress, lifecycle, and what still waits
 // on them (the home inbox). `ctx.rootWorkspaces` maps a labels root to the
 // workspace a hub assigns it.
-export function taskSummary(entry, reviewer, ctx = {}) {
+function taskSummary(entry, reviewer, ctx = {}) {
   const t = getTask(entry);
   const labels = readTaskLabels(entry.dir);
   const mine = humanStates(labels, reviewer);
@@ -149,11 +149,12 @@ export function labelWaitState(entry, want) {
   for (const [sub, ext] of [["labels", ".jsonl"], ["waves", ".json"], ["comments", ".jsonl"]]) {
     const d = path.join(entry.dir, sub);
     let names;
-    try { names = fs.readdirSync(d).sort(); } catch (e) { if (e.code === "ENOENT") continue; throw e; }
+    try { names = fs.readdirSync(d).sort(); } catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") continue; throw e; }
     for (const f of names) {
       if (!f.endsWith(ext)) continue;
       try {
         const st = fs.statSync(path.join(d, f));
+        if (!st.isFile()) continue;
         const sig = `${f}:${st.ino}:${st.mtimeMs}:${st.size}`;
         files.push(`${sub}/${sig}`);
         if (sub === "comments") cfiles.push(sig);
@@ -250,16 +251,26 @@ function viewItem(t, it, labeledByMe) {
 
 const publicState = (s) => (s ? { label: s.label, scope:s.scope, fields: s.fields || {}, note: s.note || null, at: s.at || null, source: s.source || "human" } : null);
 
+const NOT_FOUND_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"]);
+
 function serveMedia(req, res, t, src, json) {
   const rel = String(src || "");
-  if (!rel || rel.startsWith("/") || rel.split(/[\\/]/).includes("..")) return json(res, 400, { error: "bad media path" });
+  if (!rel || rel.includes("\0") || rel.startsWith("/") || rel.startsWith("\\") || rel.split(/[\\/]/).includes("..")) return json(res, 400, { error: "bad media path" });
   const mediaRoot = path.resolve(t.dir, "media");
   const abs = path.resolve(t.dir, rel);
   if (!abs.startsWith(mediaRoot + path.sep)) return json(res, 400, { error: "media must live under the task's media/ directory" });
-  let stat;
-  try { stat = fs.statSync(abs); } catch (e) { if (e.code === "ENOENT") return json(res, 404, { error: "media not found" }); throw e; }
-  if (!stat.isFile()) return json(res, 404, { error: "media not found" });
-  if (!fs.realpathSync(abs).startsWith(fs.realpathSync(mediaRoot) + path.sep)) return json(res, 400, { error: "bad media path" });
+  let stat, realAbs, realRoot;
+  try {
+    stat = fs.statSync(abs);
+    if (!stat.isFile()) return json(res, 404, { error: "media not found" });
+    realAbs = fs.realpathSync(abs);
+    realRoot = fs.realpathSync(mediaRoot);
+  } catch (e) {
+    if (NOT_FOUND_CODES.has(e.code)) return json(res, 404, { error: "media not found" });
+    throw e;
+  }
+  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+  if (!realAbs.startsWith(rootPrefix)) return json(res, 400, { error: "bad media path" });
   const size = stat.size;
   const TYPES = { ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".webm": "audio/webm", ".aac": "audio/aac", ".flac": "audio/flac",
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".mp4": "video/mp4" };
@@ -291,9 +302,15 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
   const m = p.match(/^\/api\/task\/([^/]+)(?:\/(item|labels|results|media|label|undo|speakers|suggestions|wait|comments|comment|archive|restore)(?:\/(.+))?)?$/);
   if (!m) return false;
   const [, taskId, sub, rest] = m;
+  if (rest != null && sub !== "item") return false;
   const entry = discoverTasks(roots).find((e) => e.id === decodeURIComponent(taskId));
   if (!entry) throw new HttpError(404, `unknown task '${decodeURIComponent(taskId)}'`);
   const t = getTask(entry);
+  const hasHumanRows = (name) => {
+    const target = safeReviewer(name).toLowerCase();
+    return Object.entries(readTaskLabels(entry.dir).reviewers)
+      .some(([k, existing]) => k.toLowerCase() === target && existing.hasHumanRow);
+  };
 
   if (sub === "wait" && req.method === "GET") {
     const until = u.searchParams.get("until") || "";
@@ -302,7 +319,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     const timeoutS = requestTimeout(u.searchParams.get("timeout"));
     if (timeoutS == null) throw new HttpError(400, "timeout must be seconds (or 90s, 5m)");
     const base = { since: u.searchParams.get("since") || null, round: u.searchParams.get("round") || null };
-    const want = u.searchParams.get("reviewer");
+    const want = u.searchParams.get("reviewer")?.trim() || null;
     const taskName = entry.id;
     return longPoll(req, res, json, { timeoutS, check: () => {
       const live = discoverTasks(roots).find((e) => e.id === taskName);
@@ -361,7 +378,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     const roster = ["You"];
     const history = Object.values(labels.reviewers).flatMap(r => readRows(r.file).rows).sort((a,b) => (a.at || "").localeCompare(b.at || ""));
     for (const s of history) if (s.source !== "model-standin" && isPerson(s.label) && !roster.includes(s.label)) roster.push(s.label);
-    const queue = [...t.items].sort((a,b) => Number(states.get(a.id)?.label != null)-Number(states.get(b.id)?.label != null) || (b.content.segments.length-a.content.segments.length) || a.id.localeCompare(b.id));
+    const queue = [...t.items].sort((a,b) => Number(states.get(a.id)?.label != null)-Number(states.get(b.id)?.label != null) || ((b.content?.segments?.length || 0)-(a.content?.segments?.length || 0)) || a.id.localeCompare(b.id));
     return json(res,200,{ roster, queue:queue.map(it => ({...viewItem(t,it,false), label:states.get(it.id)?.label ?? null})), suggestions:suggestions(t.items,states,t.task.suggest_threshold),
       conversations:t.conversations.map(c => ({...c, progress:progress(c,states), segments:c.segments.map(s => ({...s,label:segmentLabel(s,states)})), audit:auditSample(c,t.task.audit?.per_conversation ?? 15).map(s => ({id:s.id,start:s.start,end:s.end,w0:s.w0,w1:s.w1,text:s.text,label:states.get(`audit:${s.id}`)?.label ?? null})) })) });
   }
@@ -405,8 +422,8 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     // Agent read path: everything, with sources, so a caller can separate human
     // labels from stand-ins. Optional ?reviewer= and ?source= filters.
     const labels = readTaskLabels(entry.dir);
-    const wantR = u.searchParams.get("reviewer");
-    const wantS = u.searchParams.get("source");
+    const wantR = u.searchParams.get("reviewer")?.trim() || null;
+    const wantS = u.searchParams.get("source")?.trim() || null;
     const out = {};
     for (const [name, r] of Object.entries(labels.reviewers)) {
       if (wantR && name !== safeReviewer(wantR)) continue;
@@ -424,7 +441,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
 
   if (sub === "results" && req.method === "GET") {
     const labels = readTaskLabels(entry.dir);
-    const want = u.searchParams.get("reviewer");
+    const want = u.searchParams.get("reviewer")?.trim() || null;
     const me = safeReviewer(reviewer);
     // Default truth is the requesting reviewer when they have labels, else every
     // human (latest wins) — what an agent calling without identity wants.
@@ -452,6 +469,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     const standin = body.source === "model-standin";
     if (standin && (typeof body.reviewer !== "string" || !body.reviewer.trim())) return json(res, 400, { error: "model-standin rows need a reviewer name (e.g. \"opus-standin\")" });
     const who = standin ? String(body.reviewer) : reviewer;
+    if (standin && hasHumanRows(who)) return json(res, 409, { error: `labels/${safeReviewer(who)}.jsonl holds human labels — pick another stand-in name` });
     if (!standin && body.reviewer && safeReviewer(body.reviewer) !== safeReviewer(reviewer)) {
       return json(res, 400, { error: "human labels are attributed to the request's reviewer; omit reviewer" });
     }
@@ -478,6 +496,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     const body = await readBody(req);
     if (typeof body.reviewer !== "string" || !body.reviewer.trim()) return json(res, 400, { error: "reviewer required (e.g. \"opus-standin\")" });
     if (body.source && body.source !== "model-standin") return json(res, 400, { error: "batch writes are model-standin only" });
+    if (hasHumanRows(body.reviewer)) return json(res, 409, { error: `labels/${safeReviewer(body.reviewer)}.jsonl holds human labels — pick another stand-in name` });
     if (!Array.isArray(body.labels) || !body.labels.length) return json(res, 400, { error: "labels must be a non-empty list" });
     if (body.labels.length > 5000) return json(res, 413, { error: "at most 5000 rows per batch" });
     const ids = new Set(t.byId.keys());

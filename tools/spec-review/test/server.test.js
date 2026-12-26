@@ -273,3 +273,86 @@ test("HTTP hardening: malformed URL returns 400 without crashing, write/code/med
   assert.equal((await srv.get("/api/task/score-reveal-test/item/blank")).body.item.reveal[0].score, null);
   assert.equal((await srv.get("/api/task/score-reveal-test/item/bool")).body.item.reveal[0].score, null);
 });
+
+test("Pass 5 HTTP hardening: ENOTDIR/ELOOP/ENAMETOOLONG/NUL paths, Origin edge, write guards, human-file standin guard, stray .md dir, SIGTERM & bad PORT", async () => {
+  const { spawn } = await import("node:child_process");
+  const { TOOL } = await import("./helpers.js");
+  const dir = copyExamples();
+  const repoDir = path.join(dir, "repo");
+  fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(repoDir, "src/ok.js"), "ok\n");
+  // Symlink loops in both repo and media
+  fs.symlinkSync("loop-b", path.join(repoDir, "src/loop-a"));
+  fs.symlinkSync("loop-a", path.join(repoDir, "src/loop-b"));
+  const mediaDir = path.join(dir, "labels/demo-task/media");
+  fs.symlinkSync("mloop-b.m4a", path.join(mediaDir, "mloop-a.m4a"));
+  fs.symlinkSync("mloop-a.m4a", path.join(mediaDir, "mloop-b.m4a"));
+  // Stray directory named *.md inside specs/
+  fs.mkdirSync(path.join(dir, "specs/stray.md"));
+
+  const s = await startServer({ SPECS_DIR: path.join(dir, "specs"), LABELS_ROOT: path.join(dir, "labels"), REPO_ROOT: repoDir, REVIEWER: "rev" });
+  try {
+    // Code panel path-handling edge cases -> 404 or 400 (never 500)
+    assert.equal((await s.get("/api/code?locator=repo:src/ok.js/child")).status, 404, "ENOTDIR -> 404");
+    assert.equal((await s.get("/api/code?locator=repo:src/loop-a")).status, 404, "ELOOP -> 404");
+    assert.equal((await s.get(`/api/code?locator=repo:src/${"a".repeat(300)}`)).status, 404, "ENAMETOOLONG -> 404");
+    assert.equal((await s.get("/api/code?locator=repo:src/ok.js%00.txt")).status, 400, "NUL byte -> 400");
+
+    // Media path-handling edge cases -> 404 or 400 (never 500)
+    assert.equal((await s.get("/api/task/demo-task/media?src=media/conv-001.m4a/child")).status, 404, "media ENOTDIR -> 404");
+    assert.equal((await s.get("/api/task/demo-task/media?src=media/mloop-a.m4a")).status, 404, "media ELOOP -> 404");
+    assert.equal((await s.get(`/api/task/demo-task/media?src=media/${"a".repeat(300)}.m4a`)).status, 404, "media ENAMETOOLONG -> 404");
+    assert.equal((await s.get("/api/task/demo-task/media?src=media/conv-001.m4a%00.txt")).status, 400, "media NUL -> 400");
+    assert.equal((await s.get("/api/task/demo-task/media?src=%5Cetc%5Cpasswd")).status, 400, "media leading backslash -> 400");
+
+    // Empty-host Origin (file://) cannot match empty comma element in X-Forwarded-Host
+    const fileOrigin = await s.post("/api/task/demo-task/label", { item_id: "conv-001", label: "keep" }, { origin: "file:///tmp/x.html", "x-forwarded-host": ",127.0.0.1" });
+    assert.equal(fileOrigin.status, 403);
+
+    // Stray *.md directory is ignored cleanly across spec endpoints
+    assert.equal((await s.get("/api/home")).status, 200);
+    assert.equal((await s.get("/api/specs")).status, 200);
+    assert.equal((await s.get("/api/validate")).status, 200);
+    assert.equal((await s.get("/api/spec/stray")).status, 404);
+
+    // Spec write guards: reject object decision_detail/explanation, non-string prose, bad metrics label/value
+    assert.equal((await s.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "decision", decision: "keep", decision_detail: { bad: 1 } })).status, 400);
+    assert.equal((await s.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "explanation", explanation: { bad: 1 } })).status, 400);
+    assert.equal((await s.post("/api/spec/todo-lists/item/DEC-TODO-096", { action: "append-item", title: "ok", prose: { bad: 1 }, meta: { kind: "decision" } })).status, 400);
+    assert.equal((await s.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "metrics", metrics: { as_of: "2026-10-01", source: "ci", points: [{ label: "   ", value: 1 }] } })).status, 400);
+    assert.equal((await s.post("/api/spec/todo-lists/item/DIV-TODO-001", { action: "metrics", metrics: { as_of: "2026-10-01", source: "ci", points: [{ label: "x", value: { k: 1 } }] } })).status, 400);
+
+    // Trailing path segments on non-item label routes return 404; whitespace ?reviewer= ignored
+    assert.equal((await s.get("/api/task/demo-task/results/extra")).status, 404);
+    assert.equal((await s.get("/api/task/demo-task/labels/extra")).status, 404);
+    assert.equal((await s.get("/api/task/demo-task/results?reviewer=%20%20")).status, 200);
+
+    // Model-standin writes refuse to overwrite a human reviewer's label file (409)
+    assert.equal((await s.post("/api/task/demo-task/label", { item_id: "conv-001", label: "keep" })).status, 200);
+    assert.equal((await s.post("/api/task/demo-task/label", { item_id: "conv-002", label: "keep", source: "model-standin", reviewer: "rev" })).status, 409);
+    assert.equal((await s.post("/api/task/demo-task/labels", { reviewer: "rev", labels: [{ item_id: "conv-002", label: "keep" }] })).status, 409);
+
+    // Active long-poll does not block clean SIGTERM shutdown
+    const poll = fetch(`${s.base}/api/specs/wait?until=all-decided&timeout=30`).catch(() => "closed");
+    await new Promise((r) => setTimeout(r, 120));
+    const t0 = Date.now();
+    await s.stop();
+    assert.ok(Date.now() - t0 < 2000, "server stops promptly with active long-poll");
+    await poll;
+  } finally {
+    await s.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Bad PORT exits 2 cleanly instead of binding random port 0 / printing NaN
+  for (const badPort of ["abc", "99999"]) {
+    const res = await new Promise((resolve) => {
+      const child = spawn(process.execPath, ["server.js"], { cwd: TOOL, env: { ...process.env, DECISION_MILL_HUB: "", PORT: badPort }, stdio: ["ignore", "pipe", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", (d) => { stderr += d; });
+      child.on("close", (status) => resolve({ status, stderr }));
+    });
+    assert.equal(res.status, 2, `PORT=${badPort}`);
+    assert.match(res.stderr, /bad port/);
+  }
+});

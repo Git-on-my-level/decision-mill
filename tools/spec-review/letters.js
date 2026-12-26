@@ -15,23 +15,44 @@ import fs from "node:fs";
 import { assignLetters, letterBalance } from "./lib/letters.js";
 
 const argv = process.argv.slice(2);
-const flag = (name) => { const i = argv.indexOf(name); return i === -1 ? null : argv[i + 1] ?? null; };
-if (argv.includes("--help") || argv.includes("-h") || !flag("--variants")) {
-  console.error("usage: node letters.js --variants v1,v2,v3 (--items items.jsonl | --ids a,b,c | --count N) [--seed S] [--summary]");
-  process.exit(argv.includes("--help") || argv.includes("-h") ? 0 : 2);
-}
+const flag = (name) => {
+  const pref = `${name}=`;
+  const i = argv.findIndex((a) => a === name || a.startsWith(pref));
+  if (i === -1) return null;
+  return argv[i].startsWith(pref) ? argv[i].slice(pref.length) : argv[i + 1] ?? null;
+};
+const usage = "usage: node letters.js --variants v1,v2,v3 (--items items.jsonl | --ids a,b,c | --count N) [--seed S] [--summary]";
+if (argv.includes("--help") || argv.includes("-h")) { console.log(usage); process.exit(0); }
+if (!flag("--variants")) { console.error(usage); process.exit(2); }
 const variants = flag("--variants").split(",").map((s) => s.trim()).filter(Boolean);
 let ids;
 if (flag("--items")) {
-  ids = fs.readFileSync(flag("--items"), "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l).id);
+  let raw;
+  try { raw = fs.readFileSync(flag("--items"), "utf8"); }
+  catch (e) { console.error(`letters.js: cannot read ${flag("--items")}: ${e.message}`); process.exit(1); }
+  ids = [];
+  for (const [i, line] of raw.split("\n").entries()) {
+    if (!line.trim()) continue;
+    let obj;
+    try { obj = JSON.parse(line); }
+    catch (e) { console.error(`letters.js: ${flag("--items")} line ${i + 1}: ${e.message}`); process.exit(2); }
+    if (!obj || typeof obj !== "object" || Array.isArray(obj) || typeof obj.id !== "string" || !obj.id) {
+      console.error(`letters.js: ${flag("--items")} line ${i + 1}: item needs a string id`);
+      process.exit(2);
+    }
+    ids.push(obj.id);
+  }
 } else if (flag("--ids")) {
   ids = flag("--ids").split(",").map((s) => s.trim()).filter(Boolean);
 } else {
-  const n = Number(flag("--count"));
+  const rawCount = flag("--count");
+  const n = rawCount != null && rawCount.trim() !== "" ? Number(rawCount) : NaN;
   if (!Number.isInteger(n) || n <= 0) { console.error("letters.js: give --items, --ids or --count N"); process.exit(2); }
   ids = Array.from({ length: n }, (_, i) => `item-${i + 1}`);
 }
-const rows = assignLetters(ids, variants, { seed: flag("--seed") || "" });
+let rows;
+try { rows = assignLetters(ids, variants, { seed: flag("--seed") || "" }); }
+catch (e) { console.error(`letters.js: ${e.message}`); process.exit(2); }
 for (const r of rows) console.log(JSON.stringify(r));
 if (argv.includes("--summary")) {
   const b = letterBalance(rows, (r) => new Map(Object.entries(r.letters)));
