@@ -155,6 +155,6 @@ function windowRange(rows, win, pad = 60) {
   return [from, to];
 }
 
-const api = { words, jaccard, lineScore, sideIds, extents, overlapOf, similarity, mergeLines, windowRange, inWindow, MATCH_THRESHOLD };
+const api = { words, lineScore, sideIds, extents, overlapOf, similarity, mergeLines, windowRange, MATCH_THRESHOLD };
 globalThis.PairLogic = api;
 })();

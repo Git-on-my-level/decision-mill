@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import url from "node:url";
 import * as yaml from "js-yaml";
+import { workspaceId } from "./lifecycle.js";
 
 const HERE = path.dirname(url.fileURLToPath(import.meta.url));
 // tools/spec-review/lib -> repository root
@@ -35,7 +36,7 @@ function readFlags(argv) {
 }
 const FLAGS = readFlags(process.argv.slice(2));
 
-const expandHome = (p) => (p === "~" ? os.homedir() : p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p);
+export const expandHome = (p) => (p === "~" ? os.homedir() : p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p);
 // A list knob accepts commas (and the platform path delimiter) so one env var can
 // name several spec sets or label roots.
 const splitList = (vals) => vals
@@ -77,7 +78,6 @@ const hubPath = (FLAGS["--hub"] || []).at(-1)
   || (process.env.DECISION_MILL_HUB != null ? process.env.DECISION_MILL_HUB || null
     : !anyRootFlag && fs.existsSync(DEFAULT_HUB_FILE) ? DEFAULT_HUB_FILE : null);
 
-const slug = (s) => String(s ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 export function loadHub(file) {
   const hub = { file: path.resolve(expandHome(file)), labels: [], specs: [], workspaces: {}, locatorRoots: {}, errors: [], warnings: [], title: null };
   let raw;
@@ -96,7 +96,7 @@ export function loadHub(file) {
     for (const e of list) {
       const dir = typeof e === "string" ? e : e && typeof e === "object" ? e.dir || e.path : null;
       if (!dir || typeof dir !== "string") { hub.errors.push(`hub ${key}: each entry is a path or {dir, workspace}`); continue; }
-      out.push({ dir: path.resolve(base, expandHome(dir.trim())), workspace: e && typeof e === "object" && e.workspace != null ? slug(e.workspace) || null : null });
+      out.push({ dir: path.resolve(base, expandHome(dir.trim())), workspace: e && typeof e === "object" && e.workspace != null ? workspaceId(e.workspace) || null : null });
     }
     return out;
   };
@@ -105,7 +105,7 @@ export function loadHub(file) {
   if (raw.workspaces != null) {
     if (typeof raw.workspaces !== "object" || Array.isArray(raw.workspaces)) hub.errors.push("hub workspaces must be a mapping of id: {title, project, owner}");
     else for (const [k, v] of Object.entries(raw.workspaces)) {
-      const id = slug(k);
+      const id = workspaceId(k);
       if (!id) { hub.warnings.push(`hub workspaces: bad id '${k}'`); continue; }
       const o = v && typeof v === "object" ? v : {};
       hub.workspaces[id] = { id, title: o.title != null ? String(o.title) : null, project: o.project != null ? String(o.project) : null, owner: o.owner != null ? String(o.owner) : null };
@@ -175,7 +175,6 @@ function defaultSpecsDirs() {
 export const SPECS_DIRS = specsConfigured
   ? uniq([...(HUB ? HUB.specs.map((e) => e.dir) : []), ...(specsFlagged ? splitList([...(FLAGS["--specs"] || []), ...(FLAGS["--specs"] ? [] : [process.env.SPECS_DIR])]) : [])])
   : HUB ? [] : nothingConfigured || !labelsConfigured ? defaultSpecsDirs() : [];
-export const SPECS_DIR = SPECS_DIRS[0] || null;
 
 // Roots that contain label-task directories (`<root>/<task-id>/task.yaml`). A root
 // may also itself be a task directory. Label data belongs OUTSIDE git, so the

@@ -8,13 +8,9 @@
 // width of each model's confidence interval, not a raw count.
 
 import { getPath, isAbstain } from "./task.js";
-import { buildRounds, currentRound } from "./rounds.js";
+import { buildRounds, currentRound, stratumOf } from "./rounds.js";
 import { wilson, labelsFor } from "./stats.js";
 import { evaluateStandin, humanStatesOf, standinStatesOf, waveReviewer, waveStatus } from "./waves.js";
-
-const stratumOf = (it) => (it.stratum == null || it.stratum === "" ? "(none)" : String(it.stratum));
-
-export { wilson, labelsFor };
 
 // Ground truth per item. Human labels outrank everything: the selected reviewer's
 // human label if they have one, else (when no reviewer is selected) the most recent
@@ -130,14 +126,14 @@ export function thresholdCurve(model, items, truth, pos) {
   return { positive_label: pos, n: rows.length, positives: totalPos, unit, bins, sweep, safest };
 }
 
-function compare(name, kind, items, truth, verdictOf, labelIds) {
+function compare(name, kind, items, truth, verdictOf, abstain) {
   const res = { id: name, kind, compared: 0, agree: 0, missing: 0, confusion: confusion(), perStratum: {}, disagreements: [], humanOnly: { compared: 0, agree: 0 } };
   for (const it of items) {
     const t = truth.get(it.id);
     if (!t || t.abstain) continue;
     const v = verdictOf(it);
     if (v == null) { res.missing++; continue; }
-    if (labelIds.abstain.has(v)) { res.abstained = (res.abstained || 0) + 1; continue; }
+    if (abstain.has(v)) { res.abstained = (res.abstained || 0) + 1; continue; }
     res.compared++;
     const ok = v === t.label;
     if (ok) res.agree++;
@@ -158,7 +154,6 @@ export function computeResults({ task, items, labels, reviewer = null, fill = fa
   const standinName = task.waves ? task.waves.standin : null;
   const truth = truthMap({ task, labels, reviewer, fill, standinName });
   const abstain = new Set(task.labels.filter(isAbstain).map((l) => l.id));
-  const labelIds = { all: new Set(task.labels.map((l) => l.id)), abstain };
   const byId = new Map(items.map((it) => [it.id, it]));
   const human = [...truth.values()].filter((t) => !t.filled && byId.has(t.state.item_id));
   const counts = {
@@ -178,7 +173,7 @@ export function computeResults({ task, items, labels, reviewer = null, fill = fa
   const models = [];
   for (const m of task.models) {
     const pos = positiveLabel(m, items);
-    const r = compare(m.id, "model", items, truth, (it) => modelVerdict(m, it, pos), labelIds);
+    const r = compare(m.id, "model", items, truth, (it) => modelVerdict(m, it, pos), abstain);
     if (m.score_path) r.curve = thresholdCurve(m, items, truth, pos);
     if (m.score_path && !pos) r.curveNote = "set positive_label on this model to draw its threshold curve";
     r.threshold = m.threshold;
@@ -194,7 +189,7 @@ export function computeResults({ task, items, labels, reviewer = null, fill = fa
     const r = compare(name, "standin", items, humanTruth, (it) => {
       const s = states.get(it.id);
       return s && s.label != null && s.source === "model-standin" ? s.label : null;
-    }, labelIds);
+    }, abstain);
     r.labeled = [...states.values()].filter((s) => s.label != null && s.source === "model-standin").length;
     models.push(r);
   }
@@ -249,10 +244,9 @@ export function wavesResults({ task, items, labels, reviewer, waves }) {
 function computeAgreement({ task, items, labels, reviewer, fill }) {
   const truth = truthMap({ task, labels, reviewer, fill, standinName: task.waves ? task.waves.standin : null });
   const abstain = new Set(task.labels.filter(isAbstain).map((l) => l.id));
-  const labelIds = { all: new Set(task.labels.map((l) => l.id)), abstain };
   return task.models.map((m) => {
     const pos = positiveLabel(m, items);
-    return compare(m.id, "model", items, truth, (it) => modelVerdict(m, it, pos), labelIds);
+    return compare(m.id, "model", items, truth, (it) => modelVerdict(m, it, pos), abstain);
   });
 }
 

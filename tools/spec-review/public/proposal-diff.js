@@ -226,6 +226,6 @@ function sameValue(a, b) {
   return (display(a) ?? "") === (display(b) ?? "");
 }
 
-const api = { tokenize, diffWords, diffChars, similarity, keptShare, sides, highlightRanges, splitSentences, display, sameValue };
+const api = { tokenize, diffWords, similarity, keptShare, sides, highlightRanges, splitSentences, display, sameValue };
 globalThis.ProposalDiff = api;
 })();

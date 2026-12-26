@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "./helpers.js";
-import { foldRows, readRows, appendRow, appendRows, reviewerFile, safeReviewer, buildRow, readTaskLabels } from "../lib/labelstore.js";
+import { foldRows, readRows, appendRows, reviewerFile, safeReviewer, buildRow, readTaskLabels } from "../lib/labelstore.js";
 import { normalizeTask } from "../lib/task.js";
 
 const { task } = normalizeTask({
@@ -71,7 +71,7 @@ test("concurrent appends never interleave or drop rows", async () => {
   const N = 300;
   await Promise.all(Array.from({ length: N }, (_, i) =>
     i % 3 === 0 ? appendRows(f, [{ item_id: `x${i}`, label: "keep" }, { item_id: `x${i}`, label: "noise" }])
-      : appendRow(f, { item_id: `x${i}`, label: "keep", note: "n".repeat(i * 7) })));
+      : appendRows(f, [{ item_id: `x${i}`, label: "keep", note: "n".repeat(i * 7) }])));
   const text = fs.readFileSync(f, "utf8");
   const lines = text.trimEnd().split("\n");
   assert.equal(lines.length, N + N / 3);

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { computeResults, wilson, thresholdCurve, truthMap } from "../lib/results.js";
+import { computeResults, thresholdCurve, truthMap } from "../lib/results.js";
+import { wilson } from "../lib/stats.js";
 import { normalizeTask } from "../lib/task.js";
 import { foldRows } from "../lib/labelstore.js";
 

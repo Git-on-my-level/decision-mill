@@ -88,6 +88,6 @@ function runs(pieces) {
   return merged;
 }
 
-const api = { tokenize, lcsPairs, analyze, runs };
+const api = { tokenize, analyze, runs };
 globalThis.VariantsLogic = api;
 })();

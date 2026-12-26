@@ -32,9 +32,6 @@ const state = {
   // Items decided in this session, most recent last: `u` undoes the last one
   // even after the focus has moved on (a phone advances after each verdict).
   undoStack: [],
-  // The locator scheme is a per-project knob (see FORMAT.md) read from
-  // App.config at boot, so nothing in this file may hardcode it.
-  get config() { return App.config; },
 };
 
 const VL = globalThis.ViewLogic;
@@ -66,11 +63,7 @@ function answerPlaceholder(isGeneral, it) {
   const keyed = shownOf(eff).filter((d) => d.key && d.id !== "unify").map((d) => `${d.key} ${d.label}`).join(" · ");
   return `Your answer — type it and press ⌘/Ctrl+Enter (records ${a.label} with this text). Or pick ${keyed}; the text rides along as the reason.`;
 }
-// The verdict a typed answer records (mirrors lib/specset.js answerDecision).
-function answerDef() {
-  const list = decisions().filter((d) => d.id !== "unify");
-  return list.find((d) => d.custom) || list.find((d) => d.id === "change") || list.find((d) => d.requires_detail) || null;
-}
+const answerDef = () => OL.answerOf(decisions());
 const TONE_BTN = { positive: "b-keep", negative: "b-toss", neutral: "ghost", unify: "b-unify" };
 const TONE_CLS = { positive: "keep", negative: "toss", neutral: "defer", unify: "unify" };
 const DECIDABLE = (it) => it.kind !== "general";

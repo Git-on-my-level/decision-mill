@@ -108,6 +108,6 @@ function inverseOf(entry) {
   return null;
 }
 
-const api = { splitSections, headingText, anchorLetter, locateQuote, trimRange, inverseOf };
+const api = { splitSections, anchorLetter, locateQuote, trimRange, inverseOf };
 globalThis.CommentLogic = api;
 })();

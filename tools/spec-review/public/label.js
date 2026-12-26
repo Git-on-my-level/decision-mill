@@ -672,7 +672,6 @@ function pairHeadEl(c, ids, sideOf, win, ex, sim) {
     const len = d.duration_s != null ? fmtDur(d.duration_s) : e ? fmtDur(e.end - e.start) : "";
     return el("span", { class: "pf" }, el("span", { class: `pbadge ${sideOf(id)}` }, id), " ", d.label && d.label !== id ? `${d.label} · ` : "", len || "—", d.note ? el("span", { class: "muted" }, ` · ${d.note}`) : null);
   };
-  const pctTxt = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
   const [a, b] = ids;
   return el("section", { class: "pair-head", "aria-label": "The two sides on one timeline" },
     lanes,
@@ -681,8 +680,8 @@ function pairHeadEl(c, ids, sideOf, win, ex, sim) {
       el("span", { class: "pf" }, el("b", {}, win ? fmtDur(win.end - win.start) : "0s"), " overlap"),
       sideFact(a), sideFact(b)),
     el("div", { class: "pair-facts sim", title: "Computed in the overlap window: the share of each side's distinct words that the other side also says" },
-      el("span", { class: "pf" }, el("b", {}, pctTxt(sim.aInB)), ` of ${a}'s words are in ${b}`),
-      el("span", { class: "pf" }, el("b", {}, pctTxt(sim.bInA)), ` of ${b}'s are in ${a}`, win ? "" : el("span", { class: "muted" }, " (whole recordings: no overlap)")),
+      el("span", { class: "pf" }, el("b", {}, pct(sim.aInB)), ` of ${a}'s words are in ${b}`),
+      el("span", { class: "pf" }, el("b", {}, pct(sim.bInA)), ` of ${b}'s are in ${a}`, win ? "" : el("span", { class: "muted" }, " (whole recordings: no overlap)")),
       el("span", { class: `pf${sim.speakersMatch === false ? " warn" : ""}` }, `Speakers ${sim.speakers[0]} · ${sim.speakers[1]}`, sim.speakersMatch == null ? "" : sim.speakersMatch ? " ✓ same count" : " ≠")));
 }
 
@@ -1565,14 +1564,14 @@ async function renderResults(body) {
   const models = res.models.filter((m) => m.kind === "model");
   if (models.length) {
     out.push(el("h3", { class: "sec" }, "Each model against you"));
-    out.push(agreementTable(models, res));
+    out.push(agreementTable(models, lab));
   }
   if (standins.length) {
     out.push(el("h3", { class: "sec" }, res.waves ? "Stand-in against all your labels" : "Can the stand-in replace you?"));
     out.push(el("p", { class: "hint-line" }, res.waves
       ? "Includes waves the stand-in had already seen your labels for (in-sample). The honest number is the hold-out above."
       : "Stand-in labels compared with your human labels only — never with filled ones."));
-    out.push(agreementTable(standins, res));
+    out.push(agreementTable(standins, lab));
   }
   for (const m of models) {
     if (m.curve) out.push(curveSection(m, lab));
@@ -1633,7 +1632,7 @@ function finalLabelsSection(w, lab) {
   else { cls = "directional"; verdictText = s.frozen < s.count || s.state === "labeling"
     ? `Not measured yet: the last wave is a random sample the stand-in predicts before you see it. Your labels on it are the honest check (bar: ${pct(e.accept)}).`
     : `No hold-out predictions recorded, so the stand-in's accuracy is unknown. Treat combined numbers as unverified.`; }
-  out.push(el("section", { class: `useful v-${cls === "useful" ? "useful" : cls}` },
+  out.push(el("section", { class: `useful v-${cls}` },
     el("div", { class: "eyebrow" }, `Final labels · waves ${Math.min(s.frozen, s.count)} of ${s.count}${s.state === "inferring" ? " · the agent is inferring" : s.state === "labeling" ? ` · wave ${s.current} in progress` : ""}`),
     el("p", { class: "useful-head" }, verdictText)));
   out.push(el("div", { class: "stat-grid" },
@@ -1691,21 +1690,17 @@ function stat(title, big, sub) {
   return el("div", { class: "stat" }, el("div", { class: "stat-t" }, title), el("div", { class: "stat-big" }, big), el("div", { class: "stat-sub" }, sub));
 }
 
-function agreementTable(models, res) {
-  const lab = (id) => labelDef(id)?.label || id;
+function agreementTable(models, lab) {
   return el("div", { class: "table-wrap" }, el("table", { class: "agree-table" },
     el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Agrees"), el("th", { class: "ci-col" }, "95% interval"), el("th", { class: "num" }, "n"), el("th", {}, "Confusion (you → it)"))),
     el("tbody", {}, models.map((m) => {
       const [lo, hi] = m.ci;
-      const bar = el("div", { class: "ci" }, m.compared ? [
-        el("i", { class: "ci-range", style: `left:${(lo * 100).toFixed(1)}%;width:${((hi - lo) * 100).toFixed(1)}%` }),
-        el("i", { class: "ci-point", style: `left:${(m.rate * 100).toFixed(1)}%` })] : null);
       const conf = Object.entries(m.confusion).flatMap(([h, row]) => Object.entries(row).map(([v, n]) =>
         el("span", { class: `cf${h === v ? " ok" : ""}` }, `${lab(h)}→${lab(v)} ${n}`)));
       return el("tr", {},
         el("th", { scope: "row" }, m.id, m.threshold != null ? el("span", { class: "muted" }, ` @ ${m.threshold}`) : null),
         el("td", { class: "big-num" }, m.compared ? pct(m.rate) : "—"),
-        el("td", { class: "ci-col" }, bar, m.compared ? el("div", { class: "ci-lab" }, `${pct(lo)}–${pct(hi)}`) : null),
+        el("td", { class: "ci-col" }, ciBar(m), m.compared ? el("div", { class: "ci-lab" }, `${pct(lo)}–${pct(hi)}`) : null),
         el("td", { class: "num" }, `${m.compared}${m.missing ? ` (+${m.missing} no answer)` : ""}`),
         el("td", { class: "conf" }, conf.length ? conf : el("span", { class: "muted" }, "—")));
     }))));

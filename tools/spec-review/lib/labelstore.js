@@ -79,13 +79,6 @@ export function readTaskLabels(taskDir) {
   return { reviewers };
 }
 
-// Labeled = has a non-null label. Returns Map<item_id, state>.
-export function labeledStates(states) {
-  const out = new Map();
-  for (const [id, s] of states || []) if (s.label != null) out.set(id, s);
-  return out;
-}
-
 // Validate one incoming row against the task. Returns { row } or { error }.
 export function buildRow(input, { task, itemIds, reviewer, source, now = new Date() }) {
   if (!input || typeof input !== "object") return { error: "row must be an object" };
@@ -152,4 +145,3 @@ export function appendRows(file, rows) {
   queues.set(file, next.catch(() => {}));
   return next;
 }
-export const appendRow = (file, row) => appendRows(file, [row]);

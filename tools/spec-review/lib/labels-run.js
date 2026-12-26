@@ -47,13 +47,13 @@ function printWaves(w, say) {
   for (const x of s.waves) say(`  wave ${x.n} (${x.strategy}): ${x.labeled}/${x.size} labeled`);
   say(`  unlabeled outside waves: ${s.candidates} · stand-in labels: ${s.covered} (${s.fresh} newer than the latest human label)`);
   say(`  next: ${NEXT[s.state]}${s.nextStrategy && s.state !== "labeling" ? ` (next wave: ${s.nextStrategy})` : ""}`);
-  const line = (name, r) => r.compared ? `${pct(r.rate)} (${r.agree}/${r.compared}, 95% ${pct(r.ci[0])}–${pct(r.ci[1])})` : "—";
+  const line = (r) => r.compared ? `${pct(r.rate)} (${r.agree}/${r.compared}, 95% ${pct(r.ci[0])}–${pct(r.ci[1])})` : "—";
   say(`\nstand-in accuracy, predictions recorded before the human labeled:`);
-  say(`  hold-out (random waves): ${line("h", e.holdout)} · bar ${pct(e.accept)} → ${e.verdict}`);
-  say(`  targeted waves (hard items, pessimistic): ${line("t", e.targeted)}`);
-  say(`  by confidence: ≥0.8 ${line("", e.calibration.high)} · 0.6–0.8 ${line("", e.calibration.mid)} · <0.6 ${line("", e.calibration.low)}`);
+  say(`  hold-out (random waves): ${line(e.holdout)} · bar ${pct(e.accept)} → ${e.verdict}`);
+  say(`  targeted waves (hard items, pessimistic): ${line(e.targeted)}`);
+  say(`  by confidence: ≥0.8 ${line(e.calibration.high)} · 0.6–0.8 ${line(e.calibration.mid)} · <0.6 ${line(e.calibration.low)}`);
   say(`\nfinal labels: ${f.human} human + ${f.standin} stand-in${f.uncovered ? ` + ${f.uncovered} unlabeled` : ""} of ${f.items}`);
-  for (const m of f.models) say(`  ${m.id}: human-only ${m.humanOnly ? line("", m.humanOnly) : "—"} · combined ${m.combined ? line("", m.combined) : "—"}`);
+  for (const m of f.models) say(`  ${m.id}: human-only ${m.humanOnly ? line(m.humanOnly) : "—"} · combined ${m.combined ? line(m.combined) : "—"}`);
 }
 
 export function listTasks(roots) {

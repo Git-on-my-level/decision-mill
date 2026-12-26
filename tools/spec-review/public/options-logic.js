@@ -91,7 +91,9 @@ function appliesTo(d, it) {
   return d.kinds.includes(it && it.kind) || (isDiv && d.kinds.includes("divergence"));
 }
 
-// The verdict a typed answer records (mirrors lib/specset.js answerDecision).
+// The decision a typed answer records (text + ⌘/Ctrl+Enter, or the Answer button):
+// the one marked `custom: true`, else `change`, else the first requires_detail one.
+// null means the set has no free-text verdict, and typed text is only a note.
 function answerOf(decisions) {
   const list = (decisions || []).filter((d) => d.id !== "unify");
   return (list.find((d) => d.custom) || list.find((d) => d.id === "change") || list.find((d) => d.requires_detail) || null);
@@ -200,6 +202,6 @@ function resolveWrite(eff, requested) {
   return { error: `'${d}' is not one of this card's options — want ${want.join("|")}` };
 }
 
-const api = { effectiveOptions, normalizeOptionLibrary, optionFor, resolveWrite, appliesTo, RESERVED, AVOID, ACCEPT_IDS };
+const api = { effectiveOptions, normalizeOptionLibrary, optionFor, resolveWrite, answerOf };
 globalThis.OptionsLogic = api;
 })();

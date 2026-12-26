@@ -1,6 +1,8 @@
 // Speaker truth and embedding suggestions. No model outputs enter the labeling view.
 import fs from 'node:fs';
 import path from 'node:path';
+import { hash32 } from './rounds.js';
+import { wilson } from './stats.js';
 export const isPerson = label => Boolean(label && !['mixed', 'noise', 'unsure'].includes(label));
 export function speakerStates(labels, reviewer) {
   const out = new Map();
@@ -49,13 +51,7 @@ export function progress(c, states) {
 }
 export function auditSample(c, n = 15) {
   // Stable pseudorandom sample: reload cannot cherry-pick a different audit.
-  const hash = id => { let h=2166136261; for (const x of id) h=Math.imul(h^x.charCodeAt(0),16777619); return h>>>0; };
-  return [...c.segments].sort((a,b) => hash(c.id+a.id)-hash(c.id+b.id)).slice(0,n);
-}
-export function interval(k,n) {
-  if (!n) return [0,1];
-  const z=1.96, p=k/n, d=1+z*z/n, center=(p+z*z/(2*n))/d, half=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;
-  return [center-half,center+half];
+  return [...c.segments].sort((a,b) => hash32(c.id+a.id)-hash32(c.id+b.id)).slice(0,n);
 }
 // Maximum-weight bipartite matching (Hungarian); padded square handles extra speakers.
 function assignment(matrix) {
@@ -90,7 +86,7 @@ export function speakerResults(t, labels, reviewer) {
     truth[c.id]=words;
     const audits=auditSample(c,t.task.audit?.per_conversation ?? 15).map(s=>states.get(`audit:${s.id}`)).filter(s=>isPerson(s?.label)&&isPerson(s.audit_group_label));
     const agree=audits.filter(s=>s.label===s.audit_group_label).length;
-    conversations.push({ id:c.id, progress:progress(c,states), systems:Object.entries(systems[c.id]||{}).map(([id,p])=>({id,...score(words,p)})), baseline:score(words,words.map(()=> 'single speaker')), purity:{compared:audits.length,agree,rate:audits.length?agree/audits.length:null,ci:interval(agree,audits.length)} });
+    conversations.push({ id:c.id, progress:progress(c,states), systems:Object.entries(systems[c.id]||{}).map(([id,p])=>({id,...score(words,p)})), baseline:score(words,words.map(()=> 'single speaker')), purity:{compared:audits.length,agree,rate:audits.length?agree/audits.length:null,ci:wilson(agree,audits.length)} });
   }
   return { kind:'speakers', conversations, truth };
 }

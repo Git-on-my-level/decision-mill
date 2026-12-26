@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { validateSpecText, checkLocators, crossFileWarnings } from "./parser.js";
-import { EXCLUDED } from "./config.js";
+import { specFiles } from "./spec-state.js";
 import { loadSpecSetConfig, rootsForSet } from "./specset.js";
 import { discoverTasks, loadTask } from "./task.js";
 import { readTaskLabels } from "./labelstore.js";
@@ -45,7 +45,7 @@ export function runValidate({ specs = [], labels = [], locators = false, strict 
       if (!root || !fs.existsSync(root) || !rel || rel.startsWith("/") || rel.split("/").includes("..")) return false;
       return fs.existsSync(path.resolve(root, rel));
     };
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".md") && !EXCLUDED.has(f)).sort();
+    const files = specFiles(dir);
     const parsed = files.map((f) => {
       const slug = f.replace(/\.md$/, "");
       return { f, slug, ...validateSpecText(fs.readFileSync(path.join(dir, f), "utf8"), slug, opts) };
