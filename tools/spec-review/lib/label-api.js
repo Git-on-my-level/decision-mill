@@ -308,10 +308,8 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
   const t = getTask(entry);
   const hasHumanRows = (name) => {
     const target = safeReviewer(name).toLowerCase();
-    const reviewers = readTaskLabels(entry.dir).reviewers;
-    const matchKey = Object.keys(reviewers).find((k) => k.toLowerCase() === target);
-    const existing = matchKey ? reviewers[matchKey] : null;
-    return Boolean(existing && existing.hasHumanRow);
+    return Object.entries(readTaskLabels(entry.dir).reviewers)
+      .some(([k, existing]) => k.toLowerCase() === target && existing.hasHumanRow);
   };
 
   if (sub === "wait" && req.method === "GET") {
