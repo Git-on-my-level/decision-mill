@@ -15,6 +15,6 @@ export function httpUrl(v) {
 
 // A short form of a bad value for a warning message.
 export const shown = (v) => {
-  const s = typeof v === "string" ? v : JSON.stringify(v);
+  const s = typeof v === "string" ? v : String(JSON.stringify(v) ?? v);
   return s.length > 60 ? `${s.slice(0, 57)}…` : s;
 };

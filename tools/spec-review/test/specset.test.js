@@ -6,8 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { normalizeDecisions, loadSpecSetConfig, rootsForSet, splitLocator, DEFAULT_DECISIONS, declaredIds } from "../lib/specset.js";
-import { parseLocatorRoots } from "../lib/config.js";
-import { parseSpec, validateSpecText, canonicalDecision, isValidDecision, proseLocators, checkLocators, crossFileWarnings } from "../lib/parser.js";
+import { parseLocatorRoots, loadHub } from "../lib/config.js";
+import { parseFrontmatter, parseSpec, validateSpecText, canonicalDecision, isValidDecision, proseLocators, checkLocators, crossFileWarnings } from "../lib/parser.js";
 import { tmpdir, copyExamples, startServer, TOOL, REPO } from "./helpers.js";
 
 const spec = (slug, items, fm = "") => `---\nspec: ${slug}\ntitle: T\nstatus: draft\nbaseline: abc\n${fm}---\n\n` + items.map(([id, meta, prose = ""]) =>
@@ -263,4 +263,19 @@ test("answerOf: custom flag, else change, else first requires_detail", async () 
   assert.equal(pick([{ id: "accept" }, { id: "defer" }]), null);
   const two = normalizeDecisions([{ id: "a", custom: true }, { id: "b", custom: true }]);
   assert.ok(two.errors.some((e) => /only one decision can be custom/.test(e)));
+});
+
+test("parser handles empty/CRLF/non-mapping frontmatter and non-mapping adjudication fences; loadHub validates locator_roots", () => {
+  assert.deepEqual(parseFrontmatter("---\n---\n"), { frontmatter: null });
+  assert.equal(parseFrontmatter("---\r\nspec: a\r\ntitle: \"x\r\n---not-end\"\r\n---\r\n").frontmatter.spec, "a");
+  assert.match(parseFrontmatter("---\njust a string\n---\n").error, /yaml mapping/);
+  const nonMap = parseSpec("---\nspec: s\ntitle: T\nstatus: draft\nbaseline: abc\n---\n\n### DEC-S-001 — t\n\n```adjudication\n- not-a-map\n```\n");
+  assert.ok(nonMap.errors.some((e) => /DEC-S-001: adjudication block must be a yaml mapping/.test(e)));
+  const dir = tmpdir();
+  const hub = path.join(dir, "hub.yaml");
+  fs.writeFileSync(hub, "locator_roots:\n  'bad scheme': /tmp\n  ok: ''\n  good: ./sub\n");
+  const loaded = loadHub(hub);
+  assert.equal(loaded.errors.length, 2);
+  assert.equal(loaded.locatorRoots.good, path.resolve(dir, "sub"));
+  fs.rmSync(dir, { recursive: true, force: true });
 });

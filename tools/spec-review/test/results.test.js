@@ -110,3 +110,15 @@ test("usefulness reads one-sided and empty label sets", () => {
 test("thresholdCurve returns null without a positive label", () => {
   assert.equal(thresholdCurve({ score_path: "hidden.r.p" }, items, new Map(), null), null);
 });
+
+test("orphan label rows for removed items are excluded from labelDist and filled; usefulness uses labelsFor", () => {
+  const withOrphans = lab({
+    me: [h("a", "keep"), h("deleted-item", "noise")],
+    bot: [s("b", "keep"), s("deleted-standin", "noise")],
+  });
+  const r = computeResults({ task, items, labels: withOrphans, reviewer: "me", fill: true });
+  assert.equal(r.counts.humanLabeled, 1);
+  assert.deepEqual(r.counts.labelDist, { keep: 1 });
+  assert.equal(r.counts.filled, 1);
+  assert.ok(r.usefulness.lines.some((l) => /more labels for ±7pp/.test(l)), "labelsFor computes sample-size hint");
+});

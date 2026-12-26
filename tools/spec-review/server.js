@@ -205,10 +205,26 @@ function json(res, code, obj) {
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = "";
-    req.on("data", (c) => { data += c; if (data.length > 1e6) reject(new Error("body too large")); });
-    req.on("end", () => { try { resolve(data ? JSON.parse(data) : {}); } catch (e) { reject(e); } });
-    req.on("error", reject);
+    const chunks = [];
+    let bytes = 0, done = false;
+    const fail = (err) => { if (done) return; done = true; reject(err); };
+    req.on("data", (c) => {
+      if (done) return;
+      bytes += c.length;
+      if (bytes > 1e6) { req.resume(); return fail(new HttpError(413, "body too large")); }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      if (done) return;
+      done = true;
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const parsed = text ? JSON.parse(text) : {};
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return reject(new HttpError(400, "JSON body must be an object"));
+        resolve(parsed);
+      } catch (e) { reject(e); }
+    });
+    req.on("error", fail);
   });
 }
 
@@ -219,7 +235,10 @@ function serveStatic(res, filePath) {
     res.writeHead(404); res.end("not found"); return;
   }
   res.writeHead(200, { "content-type": MIME[path.extname(filePath)] || "application/octet-stream", "cache-control": "no-cache" });
-  fs.createReadStream(filePath).pipe(res);
+  const stream = fs.createReadStream(filePath);
+  stream.on("error", () => res.destroy());
+  res.on("close", () => stream.destroy());
+  stream.pipe(res);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -427,7 +446,7 @@ const server = http.createServer(async (req, res) => {
         if (mtr && (!Array.isArray(mtr.points) || !mtr.points.length || mtr.points.length > 4)) {
           return json(res, 400, { error: "metrics.points must be a list of 1-4 points" });
         }
-        if (mtr && mtr.points.some((pt) => !pt || typeof pt !== "object" || !pt.label || !pt.value)) {
+        if (mtr && mtr.points.some((pt) => !pt || typeof pt !== "object" || !pt.label || pt.value == null || pt.value === "")) {
           return json(res, 400, { error: "every metrics point needs label and value" });
         }
         updated = updateItem(text, id, (meta) => {
@@ -442,13 +461,16 @@ const server = http.createServer(async (req, res) => {
         if (id !== String(body.id || id)) return json(res, 400, { error: "url id and body id disagree" });
         if (existing.some((it) => it.id === id)) return json(res, 409, { error: `item ${id} already exists` });
         if (!NEW_ID_RE.test(id)) return json(res, 400, { error: "malformed id (want DIV|INV|FC|UNK|FEAT|DEC|GEN-<CAP>-<NNN>)" });
-        if (!body.title || !body.meta || typeof body.meta !== "object") {
+        if (!body.title || !body.meta || typeof body.meta !== "object" || Array.isArray(body.meta)) {
           return json(res, 400, { error: "title and meta required" });
+        }
+        if (body.meta.notes != null && !Array.isArray(body.meta.notes)) {
+          return json(res, 400, { error: "meta.notes must be a list" });
         }
         const gen = existing.find((it) => (it.meta || {}).kind === "general");
         if (!gen) return json(res, 500, { error: "spec has no GEN item to anchor insertion" });
         const meta = { id, ...body.meta };
-        meta.notes = meta.notes || [];
+        meta.notes = meta.notes ? [...meta.notes] : [];
         meta.notes.push({ at: stamp, by, text: "item proposed" });
         const yamlText = dumpMeta(meta);
         const lines = text.split("\n");
@@ -545,10 +567,11 @@ const server = http.createServer(async (req, res) => {
     const code = e instanceof HttpError ? e.code
       : /^item not found:/.test(e.message) ? 404
       : /not editable:/.test(e.message) ? 409
-      : e instanceof SyntaxError ? 400
+      : e instanceof SyntaxError || e instanceof URIError ? 400
       : 500;
     if (code === 500) console.error(`[500] ${req.method} ${req.url}`, e);
-    json(res, code, { error: e.message });
+    if (!res.headersSent && !res.writableEnded) json(res, code, { error: e.message });
+    else res.destroy();
   }
 });
 

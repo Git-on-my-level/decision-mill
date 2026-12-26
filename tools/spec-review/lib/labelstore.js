@@ -120,7 +120,11 @@ export function buildRow(input, { task, itemIds, reviewer, source, now = new Dat
   if (input.note != null) row.note = String(input.note).slice(0, 8000);
   if (!hasLabel && row.fields == null && row.note == null) return { error: "row needs a label, fields or a note" };
   if (src === "model-standin") {
-    if (input.confidence != null) row.confidence = Number(input.confidence);
+    if (input.confidence != null) {
+      const c = Number(input.confidence);
+      if (!Number.isFinite(c) || c < 0 || c > 1) return { error: "confidence must be between 0 and 1" };
+      row.confidence = c;
+    }
     if (input.rationale != null) row.rationale = String(input.rationale).slice(0, 4000);
     if (input.model != null) row.model = String(input.model).slice(0, 120);
   }
@@ -136,6 +140,7 @@ export function buildRow(input, { task, itemIds, reviewer, source, now = new Dat
 // the final line (and readRows skips a torn line).
 const queues = new Map();
 export function appendRows(file, rows) {
+  if (!rows.length) return queues.get(file) || Promise.resolve();
   const prev = queues.get(file) || Promise.resolve();
   const next = prev.then(() => {
     fs.mkdirSync(path.dirname(file), { recursive: true });

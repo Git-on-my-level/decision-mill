@@ -829,7 +829,7 @@ function renderItem(it) {
     teamBtn.disabled = true;
     try {
       const text = takeText();
-      if (text) await act(it.id, { action: "note", text, by: who() });
+      if (text && !await act(it.id, { action: "note", text, by: who() })) { restoreText(text); return; }
       const next = (it.meta.status || "open") === "team" ? "open" : "team";
       await act(it.id, { action: "status", status: next, by: who() });
     } finally { teamBtn.disabled = false; }

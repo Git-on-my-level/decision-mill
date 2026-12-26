@@ -46,11 +46,15 @@ export function isValidDecision(d, declared) {
 const noCR = (s) => (s.endsWith("\r") ? s.slice(0, -1) : s);
 
 export function parseFrontmatter(text) {
-  if (!/^---\r?\n/.test(text)) return { frontmatter: null, error: "missing frontmatter" };
-  const end = text.indexOf("\n---", 4);
-  if (end === -1) return { frontmatter: null, error: "unterminated frontmatter" };
+  const open = /^---\r?\n/.exec(text);
+  if (!open) return { frontmatter: null, error: "missing frontmatter" };
+  const rest = text.slice(open[0].length);
+  const close = /(?:^|\r?\n)---(?=\r?\n|$)/.exec(rest);
+  if (!close) return { frontmatter: null, error: "unterminated frontmatter" };
   try {
-    return { frontmatter: yaml.load(text.slice(4, end + 1)) };
+    const fm = yaml.load(rest.slice(0, close.index));
+    if (fm != null && (typeof fm !== "object" || Array.isArray(fm))) return { frontmatter: null, error: "frontmatter must be a yaml mapping" };
+    return { frontmatter: fm || null };
   } catch (e) {
     return { frontmatter: null, error: `frontmatter yaml: ${e.message}` };
   }
@@ -106,6 +110,10 @@ export function parseSpec(text) {
       meta = yaml.load(text.slice(fenceBodyStart, fenceBodyEnd)) || {};
     } catch (e) {
       errors.push(`${id}: yaml parse error: ${e.message}`);
+      continue;
+    }
+    if (typeof meta !== "object" || Array.isArray(meta)) {
+      errors.push(`${id}: adjudication block must be a yaml mapping`);
       continue;
     }
     if (meta.id && meta.id !== id) errors.push(`${id}: yaml id mismatch (${meta.id})`);

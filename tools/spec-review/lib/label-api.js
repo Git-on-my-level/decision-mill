@@ -19,7 +19,7 @@
 //   POST /api/task/:id/comment              {action: create|edit|delete|restore, …}
 //   POST /api/task/:id/archive | /restore   move the task into <root>/_archive/ or back
 
-import { speakerStates, suggestions, segmentLabel, progress, auditSample, speakerResults, exportTruth } from "./speakers.js";
+import { isPerson, speakerStates, suggestions, segmentLabel, progress, auditSample, speakerResults, exportTruth } from "./speakers.js";
 import fs from "node:fs";
 import path from "node:path";
 import { discoverTasks, loadTask, getPath } from "./task.js";
@@ -258,10 +258,16 @@ function serveMedia(req, res, t, src, json) {
     let end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || start > end) { res.writeHead(416, { "content-range": `bytes */${size}` }); return res.end(); }
     res.writeHead(206, { "content-type": type, "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes", "cache-control": "no-store" });
-    return fs.createReadStream(abs, { start, end }).pipe(res);
+    const stream = fs.createReadStream(abs, { start, end });
+    stream.on("error", () => res.destroy());
+    res.on("close", () => stream.destroy());
+    return stream.pipe(res);
   }
   res.writeHead(200, { "content-type": type, "content-length": size, "accept-ranges": "bytes", "cache-control": "no-store" });
-  fs.createReadStream(abs).pipe(res);
+  const stream = fs.createReadStream(abs);
+  stream.on("error", () => res.destroy());
+  res.on("close", () => stream.destroy());
+  stream.pipe(res);
 }
 
 // Returns false when the path is not a label route (server.js falls through).
@@ -323,8 +329,14 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
       const body = await readBody(req);
       const ids = body.ids;
       if (!Array.isArray(ids) || !ids.length || !ids.every(id => picks[id])) return json(res, 409, { error: "suggestions changed; refresh the preview" });
-      const rows = [...new Set(ids)].map(id => buildRow({ item_id:id, label:picks[id].label, ...(t.task.kind === "speakers" ? {scope:"group"} : {}) }, { task:t.task, itemIds:new Set(t.byId.keys()), reviewer, source:"suggested-accepted" }).row);
-      await appendRows(reviewerFile(entry.dir,reviewer),rows);
+      const itemIds = new Set(t.byId.keys());
+      const rows = [];
+      for (const id of new Set(ids)) {
+        const built = buildRow({ item_id: id, label: picks[id].label, ...(t.task.kind === "speakers" ? { scope: "group" } : {}) }, { task: t.task, itemIds, reviewer, source: "suggested-accepted" });
+        if (built.error) return json(res, 400, { error: built.error });
+        rows.push(built.row);
+      }
+      await appendRows(reviewerFile(entry.dir, reviewer), rows);
       return json(res,200,{ok:true,rows});
     }
   }
@@ -332,7 +344,7 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     const labels = readTaskLabels(entry.dir), states = speakerStates(labels,safeReviewer(reviewer));
     const roster = ["You"];
     const history = Object.values(labels.reviewers).flatMap(r => readRows(r.file).rows).sort((a,b) => (a.at || "").localeCompare(b.at || ""));
-    for (const s of history) if (s.source !== "model-standin" && s.label && !["mixed","noise","unsure"].includes(s.label) && !roster.includes(s.label)) roster.push(s.label);
+    for (const s of history) if (s.source !== "model-standin" && isPerson(s.label) && !roster.includes(s.label)) roster.push(s.label);
     const queue = [...t.items].sort((a,b) => Number(states.get(a.id)?.label != null)-Number(states.get(b.id)?.label != null) || (b.content.segments.length-a.content.segments.length) || a.id.localeCompare(b.id));
     return json(res,200,{ roster, queue:queue.map(it => ({...viewItem(t,it,false), label:states.get(it.id)?.label ?? null})), suggestions:suggestions(t.items,states,t.task.suggest_threshold),
       conversations:t.conversations.map(c => ({...c, progress:progress(c,states), segments:c.segments.map(s => ({...s,label:segmentLabel(s,states)})), audit:auditSample(c,t.task.audit?.per_conversation ?? 15).map(s => ({id:s.id,start:s.start,end:s.end,w0:s.w0,w1:s.w1,text:s.text,label:states.get(`audit:${s.id}`)?.label ?? null})) })) });
@@ -410,9 +422,10 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
     // and by tag.
     const humanOf = (id) => who ? humanStates(labels, who).has(id) : Object.keys(labels.reviewers).some((n) => humanStates(labels, n).has(id));
     out.comments = commentSummary({ task: t.task, items: t.items, comments: liveComments(readTaskComments(entry.dir)), revealed: (id) => !t.task.blind || humanOf(id) });
-    const titles = new Map(t.items.map((it) => [it.id, it.title || null]));
-    for (const mm of out.models) for (const d of mm.disagreements) d.title = titles.get(d.item_id);
-    if (out.waves) for (const x of out.waves.evaluation.misses) x.title = titles.get(x.item_id);
+    if (out.waves) {
+      const titles = new Map(t.items.map((it) => [it.id, it.title || null]));
+      for (const x of out.waves.evaluation.misses) x.title = titles.get(x.item_id);
+    }
     return json(res, 200, out);
   }
 

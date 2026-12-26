@@ -114,7 +114,11 @@ export function loadHub(file) {
   for (const k of ["port", "host", "reviewer", "project_name", "title"]) if (raw[k] != null) hub[k] = String(raw[k]);
   if (raw.locator_roots != null) {
     if (typeof raw.locator_roots !== "object" || Array.isArray(raw.locator_roots)) hub.errors.push("hub locator_roots must be a mapping of scheme: path");
-    else for (const [k, v] of Object.entries(raw.locator_roots)) hub.locatorRoots[String(k).replace(/:+$/, "")] = path.resolve(base, expandHome(String(v)));
+    else for (const [k, v] of Object.entries(raw.locator_roots)) {
+      const scheme = normScheme(k);
+      if (!SCHEME_RE.test(scheme) || typeof v !== "string" || !v.trim()) { hub.errors.push(`hub locator_roots: bad entry '${k}: ${v}' (want scheme: path)`); continue; }
+      hub.locatorRoots[scheme] = path.resolve(base, expandHome(v.trim()));
+    }
   }
   return hub;
 }

@@ -42,8 +42,9 @@ export function runValidate({ specs = [], labels = [], locators = false, strict 
     }
     const existsIn = (scheme, rel) => {
       const root = roots[scheme];
-      if (!root || !fs.existsSync(root) || !rel || rel.startsWith("/") || rel.split("/").includes("..")) return false;
-      return fs.existsSync(path.resolve(root, rel));
+      if (!root || !fs.existsSync(root) || !rel || rel.startsWith("/") || rel.split(/[\\/]/).includes("..")) return false;
+      const abs = path.resolve(root, rel);
+      return (abs === root || abs.startsWith(root + path.sep)) && fs.existsSync(abs);
     };
     const files = specFiles(dir);
     const parsed = files.map((f) => {

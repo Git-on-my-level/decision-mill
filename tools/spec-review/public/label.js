@@ -322,7 +322,7 @@ async function renderCardArea({ scroll = false } = {}) {
     L.cache.set(id, entry);
   }
   if (tok !== L.cardTok) return;
-  L.suggestions = (await api(`api/task/${enc(L.taskId)}/suggestions`)).suggestions;
+  L.suggestions = (await api(`api/task/${enc(L.taskId)}/suggestions`).catch(() => ({ suggestions: {} }))).suggestions || {};
   if (tok !== L.cardTok) return;
   const suggestion = L.suggestions[id];
   const similar = Object.keys(L.suggestions);
@@ -616,7 +616,7 @@ function variantsEl(c) {
         el("footer", { class: "var-foot" }, `${a.words} word${a.words === 1 ? "" : "s"}`));
     }));
   };
-  toggle.onclick = () => { mark = !mark; store.set(`varmark:${L.taskId}`, mark ? "on" : "off"); paint(); };
+  toggle.onclick = () => { mark = !mark; store.set(`varmark:${L.taskId}`, mark ? "on" : "off"); paint(); paintComments(); };
   paint();
   return el("div", { class: "variants" },
     vs.length > 1 ? el("div", { class: "var-bar" }, toggle, el("span", { class: "var-legend" }, el("mark", { class: "vd" }, "marked"), " = most other versions do not have this")) : null,
@@ -1096,12 +1096,17 @@ function openCommentBox(existing = null) {
       onclick: () => { if (chosen.has(t.id)) chosen.delete(t.id); else chosen.add(t.id); b.classList.toggle("on", chosen.has(t.id)); b.setAttribute("aria-pressed", String(chosen.has(t.id))); text.focus(); } }, t.label);
     return b;
   })) : null;
+  let saving = false;
   const save = async () => {
-    const body = existing
-      ? { action: "edit", comment_id: existing.comment_id, text: text.value, tags: [...chosen] }
-      : { action: "create", item_id: currentId(), anchor: target.anchor, quote: target.quote, start: target.start, end: target.end, text: text.value, tags: [...chosen] };
-    const ok = await writeComment(body, existing ? { kind: "comment", action: "edit", comment_id: existing.comment_id, item_id: existing.item_id, prev: { text: existing.text, tags: existing.tags } } : null);
-    if (ok) { closeCommentBox(); window.getSelection()?.removeAllRanges(); }
+    if (saving) return;
+    saving = true;
+    try {
+      const body = existing
+        ? { action: "edit", comment_id: existing.comment_id, text: text.value, tags: [...chosen] }
+        : { action: "create", item_id: currentId(), anchor: target.anchor, quote: target.quote, start: target.start, end: target.end, text: text.value, tags: [...chosen] };
+      const ok = await writeComment(body, existing ? { kind: "comment", action: "edit", comment_id: existing.comment_id, item_id: existing.item_id, prev: { text: existing.text, tags: existing.tags } } : null);
+      if (ok) { closeCommentBox(); window.getSelection()?.removeAllRanges(); }
+    } finally { saving = false; }
   };
   text.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCommentBox(); }
@@ -1253,7 +1258,8 @@ async function pick(labelId, source = "human") {
   flashChoice(labelId);
   try {
     const res = await postJSON(`api/task/${enc(L.taskId)}/label`, body);
-    L.cache.set(id, { item: res.item, state: res.state });
+    const prev = L.cache.get(id);
+    L.cache.set(id, { ...(prev || {}), item: res.item || prev?.item, state: res.state });
     const row = L.index.get(id);
     if (row) { row.label = res.state.label; row.note = res.state.note; if (res.item.stratum != null) row.stratum = res.item.stratum; }
     delete L.noteDraft[id]; delete L.fieldDraft[id];
@@ -1325,8 +1331,9 @@ async function undo() {
   if (last && typeof last === "object" && last.kind === "comment") {
     L.undo.pop();
     const inv = CL().inverseOf(last);
-    if (inv && await writeComment(inv, null, { quiet: true })) flash(`↩ Undone: comment ${last.action === "create" ? "removed" : last.action === "delete" ? "restored" : "edit reverted"}`);
-    else if (!inv) toast("Nothing to undo");
+    if (!inv) { toast("Nothing to undo"); return; }
+    if (await writeComment(inv, null, { quiet: true })) flash(`↩ Undone: comment ${last.action === "create" ? "removed" : last.action === "delete" ? "restored" : "edit reverted"}`);
+    else L.undo.push(last);
     return;
   }
   let id = L.undo.pop();
@@ -1334,7 +1341,8 @@ async function undo() {
   if (!id) { toast("Nothing to undo"); return; }
   try {
     const res = await postJSON(`api/task/${enc(L.taskId)}/undo`, { item_id: id });
-    L.cache.set(id, { item: res.item, state: res.state && res.state.label != null ? res.state : { ...res.state, label: null } });
+    const prev = L.cache.get(id);
+    L.cache.set(id, { ...(prev || {}), item: res.item || prev?.item, state: res.state && res.state.label != null ? res.state : { ...res.state, label: null } });
     const row = L.index.get(id);
     if (row) row.label = null;
     if (L.tab !== "label") { L.tab = "label"; gotoItem(id); location.hash = `${App.taskHref(L.taskId)}`; render(); }
@@ -1350,7 +1358,7 @@ async function undo() {
 async function writePartial(id, patch) {
   const res = await postJSON(`api/task/${enc(L.taskId)}/label`, { item_id: id, ...patch });
   const prev = L.cache.get(id);
-  L.cache.set(id, { item: res.item || prev?.item, state: res.state });
+  L.cache.set(id, { ...(prev || {}), item: res.item || prev?.item, state: res.state });
   const row = L.index.get(id);
   if (row) row.note = res.state.note;
 }

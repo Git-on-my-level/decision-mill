@@ -13,6 +13,7 @@
 // existing labels stay attached.
 import fs from "node:fs";
 import path from "node:path";
+import url from "node:url";
 import { transcriptToPair } from "../lib/pair.js";
 
 export function convertJsonl(text) {
@@ -28,7 +29,7 @@ export function convertJsonl(text) {
   return { text: lines.length ? `${lines.join("\n")}\n` : "", converted, kept };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(url.fileURLToPath(import.meta.url));
 if (isMain) {
   const args = process.argv.slice(2);
   const oi = args.indexOf("--out");

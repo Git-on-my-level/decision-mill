@@ -5,7 +5,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {loadTask,normalizeTask} from '../lib/task.js';
 import {foldRows,buildRow} from '../lib/labelstore.js';
-import {suggestions,cosine,segmentLabel,score,speakerResults,auditSample} from '../lib/speakers.js';
+import {suggestions,cosine,segmentLabel,score,speakerResults,auditSample,speakerStates} from '../lib/speakers.js';
 import {copyExamples,startServer,REPO,TOOL} from './helpers.js';
 const fixture=path.join(REPO,'examples/labels/speaker-demo');
 test('speaker task defaults and fixture validation',()=>{
@@ -78,4 +78,16 @@ test('media range edges stream correct bytes on a 30 MB file',async()=>{
 test('ordinary embedding tasks suggest vocabulary labels including noise',()=>{
   const items=[{id:'a',centroid:[1,0]},{id:'b',centroid:[1,0]}];
   assert.equal(suggestions(items,foldRows([{item_id:'a',label:'noise'}]),.45,false).b.label,'noise');
+});
+
+test('auditSample preserves code-point hash on supplementary Unicode IDs; bounds clamp safely',()=>{
+  const segs=Array.from({length:30},(_,i)=>({id:`s${i}`,start:i,end:i+1,w0:0,w1:1,text:'x'}));
+  const c={id:'meeting-😀',words:[[0,1,'hi']],segments:segs};
+  const hash=id=>{let h=2166136261;for(const x of id)h=Math.imul(h^x.charCodeAt(0),16777619);return h>>>0;};
+  const expected=[...segs].sort((a,b)=>hash(c.id+a.id)-hash(c.id+b.id)).slice(0,15).map(s=>s.id);
+  assert.deepEqual(auditSample(c,15).map(s=>s.id),expected);
+  const oob={dir:fixture,task:{audit:{per_conversation:0}},conversations:[{id:'c1',words:[[0,1,'hi'],[1,2,'there']],segments:[{id:'s0',group:'g0',start:0,end:2,w0:-2,w1:99}]}]};
+  const res=speakerResults(oob,{reviewers:{rev:{states:foldRows([{item_id:'g0',label:'You'}])}}},'rev');
+  assert.deepEqual(res.truth.c1,['You','You']);
+  assert.equal(speakerStates({},'rev').size,0);
 });

@@ -230,11 +230,12 @@ export function exportRows(ref, o) {
     const { task, items } = loadTask(t.dir, t.id);
     const who = waveReviewer(task.waves, labels, wantR);
     const human = humanStatesOf(labels, who);
-    const standin = standinStatesOf(labels, task.waves ? task.waves.standin : safeReviewer(o.standin || "opus-standin"));
+    const standinName = task.waves ? task.waves.standin : safeReviewer(o.standin || "opus-standin");
+    const standin = standinStatesOf(labels, standinName);
     for (const it of items) {
       const s = human.get(it.id) || standin.get(it.id);
       if (!s) { rows.push({ item_id: it.id, reviewer: null, source: null, label: null, fields: {}, note: null, at: null }); continue; }
-      rows.push({ item_id: it.id, reviewer: human.has(it.id) ? who : (task.waves ? task.waves.standin : "opus-standin"), source: s.source || "human", label: s.label, fields: s.fields || {}, note: s.note || null, at: s.at || null,
+      rows.push({ item_id: it.id, reviewer: human.has(it.id) ? who : standinName, source: s.source || "human", label: s.label, fields: s.fields || {}, note: s.note || null, at: s.at || null,
         ...(s.confidence != null ? { confidence: s.confidence } : {}) });
     }
   }
@@ -249,7 +250,7 @@ export function exportRows(ref, o) {
   }
   if (format === "csv") {
     const fieldIds = [...new Set(rows.flatMap((r) => Object.keys(r.fields)))].sort();
-    const q = (v) => (v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+    const q = (v) => (v == null ? "" : /[",\r\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
     say(["item_id", "reviewer", "source", "label", ...fieldIds.map((f) => `field_${f}`), "note", "at"].join(","));
     for (const r of rows) say([r.item_id, r.reviewer, r.source, r.label, ...fieldIds.map((f) => r.fields[f]), r.note, r.at].map(q).join(","));
   } else {

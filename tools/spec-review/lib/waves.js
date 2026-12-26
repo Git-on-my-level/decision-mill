@@ -18,6 +18,7 @@
 // freeze time — before the human has seen the item — so agreement on later waves
 // is a held-out measurement, not the stand-in grading itself after a refit.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getPath, isAbstain } from "./task.js";
@@ -123,7 +124,7 @@ export function readWaves(taskDir) {
 export function writeWaveFile(taskDir, wave) {
   fs.mkdirSync(wavesDir(taskDir), { recursive: true });
   const target = waveFile(taskDir, wave.wave);
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${target}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(wave, null, 2) + "\n");
   try { fs.linkSync(tmp, target); }
   finally { try { fs.unlinkSync(tmp); } catch { /* already gone */ } }
@@ -165,7 +166,7 @@ export function standinStatesOf(labels, standin) {
 
 // ---------- selection ----------
 
-const hashOrder = (list, seed) => [...list].sort((a, b) => hash32(`${seed}|${a.id}`) - hash32(`${seed}|${b.id}`) || (a.id < b.id ? -1 : 1));
+const hashOrder = (list, seed) => [...list].sort((a, b) => hash32(`${seed}|${a.id}`) - hash32(`${seed}|${b.id}`) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 const scoredModel = (task) => (task.models || []).find((m) => m.score_path);
 
 // k items from a stratum, spread over the first scored model's range (evenly
@@ -483,16 +484,15 @@ export function prepareStandinRows({ task, items, labels, rows, reviewer, model,
   const out = [];
   const seen = new Set();
   let skipped = 0, dupes = 0;
-  for (const [i, input] of rows.entries()) {
-    if (input && typeof input === "object" && !input.item_id && input.id) input.item_id = input.id;
-    if (input && typeof input === "object") delete input.id;
-    if (input && human.has(input.item_id) && !includeLabeled) { skipped++; continue; }
-    if (input && seen.has(input.item_id)) dupes++;
-    const built = buildRow({ ...input, ...(model && input && input.model == null ? { model } : {}) }, { task, itemIds: ids, reviewer: name, source: "model-standin", now });
+  for (const [i, raw] of rows.entries()) {
+    const isObj = raw && typeof raw === "object" && !Array.isArray(raw);
+    const input = isObj ? { ...raw, ...(raw.item_id ? {} : raw.id ? { item_id: raw.id } : {}), ...(model && raw.model == null ? { model } : {}) } : raw;
+    if (isObj) delete input.id;
+    if (isObj && human.has(input.item_id) && !includeLabeled) { skipped++; continue; }
+    if (isObj && seen.has(input.item_id)) dupes++;
+    const built = buildRow(input, { task, itemIds: ids, reviewer: name, source: "model-standin", now });
     if (built.error) return { error: `row ${i + 1}: ${built.error}` };
     if (built.row.label == null) return { error: `row ${i + 1}: a stand-in row needs a label` };
-    const c = built.row.confidence;
-    if (c != null && !(c >= 0 && c <= 1)) return { error: `row ${i + 1}: confidence must be between 0 and 1` };
     seen.add(built.row.item_id);
     out.push(built.row);
   }

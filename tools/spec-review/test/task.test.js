@@ -47,3 +47,12 @@ test("summary layout: summary first by default; open and collapsed opt out", () 
   assert.equal(normalizeTask({ labels: [{ id: "a" }], summary: "collapsed" }, "x").task.summary, "collapsed");
   assert.equal(normalizeTask({ labels: [{ id: "a" }], summary: "sideways" }, "x").task.summary, "first");
 });
+
+test("choice field options tolerate null entries without crashing", () => {
+  const { task, errors } = normalizeTask({
+    labels: [{ id: "keep" }],
+    fields: [{ id: "cat", type: "choice", options: [null, "a", { id: "b", label: "B" }, {}] }],
+  }, "x");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(task.fields[0].options, [{ id: "a", label: "a" }, { id: "b", label: "B" }]);
+});

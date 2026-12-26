@@ -258,3 +258,33 @@ test("HTTP: a waves task freezes wave 1 on open and serves waves as rounds", asy
     assert.equal(r.body.tasks[0].waves.state, "inferring");
   } finally { await srv.stop(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("prepareStandinRows does not mutate caller rows and rejects non-objects; exportRows --final honors --standin and CSV CRLF", () => {
+  const { task, items } = mkTaskDir({ size: 5 });
+  const inputRows = [{ id: "a1", label: "keep", confidence: 0.8 }];
+  const res = prepareStandinRows({ task, items, labels: { reviewers: {} }, human: new Map(), buildRow, reviewer: "bot", rows: inputRows });
+  assert.ok(!res.error, res.error);
+  assert.deepEqual(inputRows, [{ id: "a1", label: "keep", confidence: 0.8 }], "input row not mutated");
+  assert.match(prepareStandinRows({ task, items, labels: { reviewers: {} }, human: new Map(), buildRow, reviewer: "bot", rows: ["not-an-obj"] }).error, /row 1: row must be an object/);
+
+  // Non-waves task with --final --standin custom-bot attributes stand-in rows to custom-bot.
+  const dir2 = path.join(tmpdir("dm-export-"), "plain");
+  fs.mkdirSync(path.join(dir2, "labels"), { recursive: true });
+  fs.writeFileSync(path.join(dir2, "task.yaml"), yaml.dump(TASK));
+  fs.writeFileSync(path.join(dir2, "items.jsonl"), [
+    { id: "i1", content: { type: "text", body: "one" } },
+    { id: "i2", content: { type: "text", body: "two" } },
+  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  writeRows(dir2, "david", [{ item_id: "i1", label: "keep", source: "human", note: 'line1\r\n"line2"', at: at(1) }]);
+  writeRows(dir2, "custom-bot", [{ item_id: "i2", label: "noise", source: "model-standin", at: at(2) }]);
+  const run = (...a) => spawnSync(process.execPath, ["labels.js", ...a], { cwd: TOOL, encoding: "utf8" });
+  const exp = run("export", dir2, "--final", "--standin", "custom-bot");
+  assert.equal(exp.status, 0, exp.stderr);
+  const rows = exp.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(rows[0].reviewer, "david");
+  assert.equal(rows[1].reviewer, "custom-bot");
+  const csv = run("export", dir2, "--final", "--standin", "custom-bot", "--format", "csv");
+  assert.equal(csv.status, 0, csv.stderr);
+  assert.match(csv.stdout, /"line1\r\n""line2"""/);
+  fs.rmSync(path.dirname(dir2), { recursive: true, force: true });
+});

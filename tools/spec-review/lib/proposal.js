@@ -54,12 +54,12 @@ export function proposalText(c) {
   if (ch.summary) lines.push(`${kind}${ch.summary}`);
   if ("before" in ch || "after" in ch) lines.push(`${ch.summary ? "" : kind}${str(ch.before) || "(new)"} → ${str(ch.after) || "(removed)"}`);
   if (ch.target) lines.push(`Target: ${ch.target}`);
-  for (const f of Array.isArray(ch.fields) ? ch.fields : []) lines.push(`${f?.name}: ${str(f?.before) || "—"} → ${str(f?.after) || "—"}`);
+  for (const f of Array.isArray(ch.fields) ? ch.fields : []) if (isObj(f)) lines.push(`${f.name}: ${str(f.before) || "—"} → ${str(f.after) || "—"}`);
   for (const e of Array.isArray(c.evidence) ? c.evidence : []) {
     if (!isObj(e)) continue;
     lines.push(`Evidence: ${e.title || ""}${e.tag ? ` [${e.tag}]` : ""}`);
     const facts = Array.isArray(e.facts) ? e.facts : isObj(e.facts) ? Object.entries(e.facts).map(([name, value]) => ({ name, value })) : [];
-    for (const f of facts) lines.push(`  ${f.name}: ${str(f.value) || "—"}`);
+    for (const f of facts) if (isObj(f)) lines.push(`  ${f.name}: ${str(f.value) || "—"}`);
     if (e.text) lines.push(`  ${e.text}`);
     for (const s of Array.isArray(e.segments) ? e.segments : []) if (s?.text) lines.push(`  ${s.is_user ? "You" : s.speaker || "Speaker"}: ${s.text}`);
   }
