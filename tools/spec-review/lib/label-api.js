@@ -307,8 +307,11 @@ export async function handleLabelApi(req, res, u, { roots, reviewer, readBody, j
   if (!entry) throw new HttpError(404, `unknown task '${decodeURIComponent(taskId)}'`);
   const t = getTask(entry);
   const hasHumanRows = (name) => {
-    const existing = readTaskLabels(entry.dir).reviewers[safeReviewer(name)];
-    return Boolean(existing && [...existing.states.values()].some((s) => (s.source || "human") !== "model-standin"));
+    const target = safeReviewer(name).toLowerCase();
+    const reviewers = readTaskLabels(entry.dir).reviewers;
+    const matchKey = Object.keys(reviewers).find((k) => k.toLowerCase() === target);
+    const existing = matchKey ? reviewers[matchKey] : null;
+    return Boolean(existing && existing.hasHumanRow);
   };
 
   if (sub === "wait" && req.method === "GET") {

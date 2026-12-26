@@ -79,7 +79,8 @@ export function readTaskLabels(taskDir) {
     const { rows, bad } = readRows(file);
     const name = f.replace(/\.jsonl$/, "");
     const last = rows[rows.length - 1];
-    reviewers[name] = { file, source: (last && last.source) || "human", states: foldRows(rows), bad, rowCount: rows.length };
+    const hasHumanRow = rows.some((r) => (r.source || "human") !== "model-standin");
+    reviewers[name] = { file, source: (last && last.source) || "human", states: foldRows(rows), bad, rowCount: rows.length, hasHumanRow };
   }
   return { reviewers };
 }

@@ -490,7 +490,7 @@ const server = http.createServer(async (req, res) => {
         if (mtr && (!Array.isArray(mtr.points) || !mtr.points.length || mtr.points.length > 4)) {
           return json(res, 400, { error: "metrics.points must be a list of 1-4 points" });
         }
-        if (mtr && mtr.points.some((pt) => !pt || typeof pt !== "object" || Array.isArray(pt) || typeof pt.label !== "string" || !pt.label.trim() || pt.value == null || pt.value === "" || typeof pt.value === "object")) {
+        if (mtr && mtr.points.some((pt) => !pt || typeof pt !== "object" || Array.isArray(pt) || typeof pt.label !== "string" || !pt.label.trim() || pt.value == null || (typeof pt.value === "string" ? !pt.value.trim() : typeof pt.value === "object"))) {
           return json(res, 400, { error: "every metrics point needs label and value" });
         }
         updated = updateItem(text, id, (meta) => {
@@ -644,7 +644,7 @@ if (!availableSets().length && !LABELS_ROOTS.length) {
   process.exit(2);
 }
 
-if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) {
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   console.error("decision-mill: bad port (want 1-65535)");
   process.exit(2);
 }
